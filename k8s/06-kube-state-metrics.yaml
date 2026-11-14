@@ -22,7 +22,9 @@ rules:
       - persistentvolumes
       - persistentvolumeclaims
       - configmaps
-      - secrets
+      - secrets # 
+      - resourcequotas
+      - limitranges
     verbs: ["list", "watch"]
 
   - apiGroups: ["apps"]
@@ -48,11 +50,26 @@ rules:
     resources:
       - ingresses
     verbs: ["list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources:
+      - ingresses
+      - networkpolicies
+    verbs: ["list", "watch"]  ## the ressource is added
 
   - apiGroups: ["policy"]
     resources:
       - poddisruptionbudgets
     verbs: ["list", "watch"]
+
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources:
+      - mutatingadmissionpolicies
+      - validatingadmissionpolicies
+      - mutatingadmissionpolicybindings
+      - validatingadmissionpolicybindings
+      - validatingwebhookconfigurations
+      - mutatingwebhookconfigurations
+    verbs: ["list", "watch"]  
 
   - apiGroups: ["storage.k8s.io"]
     resources:

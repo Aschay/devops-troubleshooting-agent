@@ -168,22 +168,26 @@ devops-troubleshooting-agent/
 - Configure FastAPI.
 - Configure PostgreSQL.
 - Establish Docker-based development environment.
+- done but opted out of docker base dev and straight to k8s (redudant and not productive )
 
 ### Phase 2 — Kubernetes Integration
 - Connect to Docker Desktop Kubernetes.
 - Implement read-only Kubernetes tools.
 - Retrieve deployments, pods, events, and container logs.
+- done with python client , with kubemetric and finally with graphana and prometheus
 
 ### Phase 3 — Observability Integration
 - Deploy Prometheus, Grafana, and Loki.
 - Integrate PromQL and LogQL queries.
 - Correlate metrics and logs with Kubernetes resources.
+- done added alloy and kube metrics (ally to collect logs and send them)
 
 ### Phase 4 — Agent Implementation
 - Build LangGraph investigation workflow.
 - Integrate Groq.
 - Implement evidence collection and root cause ranking.
 - Generate structured incident reports.
+
 
 ### Phase 5 — MCP Integration
 - Expose infrastructure operations through MCP.

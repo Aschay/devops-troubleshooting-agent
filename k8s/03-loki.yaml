@@ -98,6 +98,21 @@ spec:
           persistentVolumeClaim:
             claimName: loki-pvc
 
+# ---
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: loki
+#   namespace: devops-agent
+# spec:
+#   type: ClusterIP
+#   selector:
+#     app: loki
+#   ports:
+#     - name: http
+#       port: 3100
+#       targetPort: 3100
+#       protocol: TCP
 ---
 apiVersion: v1
 kind: Service
@@ -105,11 +120,12 @@ metadata:
   name: loki
   namespace: devops-agent
 spec:
-  type: ClusterIP
+  type: NodePort
   selector:
     app: loki
   ports:
     - name: http
       port: 3100
       targetPort: 3100
+      nodePort: 30031
       protocol: TCP

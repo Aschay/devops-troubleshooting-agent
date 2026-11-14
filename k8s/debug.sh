@@ -51,3 +51,31 @@ kubectl run prometheus-test -n devops-agent --rm -i --restart=Never --image=curl
  # for prometheus  promQL enter this kube_pod_info
  # for loki use enter loki query {namespace="devops-agent"} and {namespace="devops-agent", pod=~"alloy-.*"}
  
+ ## debug  promethus server
+ kubectl port-forward -n devops-agent svc/prometheus-mcp 8080:8080
+ kubectl port-forward  --address 0.0.0.0  -n devops-agent svc/prometheus-mcp 8080:8080 
+
+ curl -i -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+
+  #or  good formatting 
+  curl -s -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
+  | sed -n 's/^data: //p' \
+  | jq .
+  # test connectivy between the mcp server and promtheus (does the mcp can do a query)
+  curl -s -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query","arguments":{"query":"up"}}}' \
+  | sed -n 's/^data: //p' \
+  | jq .
+## verify loki ingestion the data from alloy
+curl -sG 'http://localhost:30031/loki/api/v1/query_range' \
+  --data-urlencode 'query={namespace="devops-agent"}' \
+  --data-urlencode 'limit=5' \
+  | jq .

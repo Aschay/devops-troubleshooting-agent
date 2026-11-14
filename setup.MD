@@ -57,3 +57,50 @@ move to k8s becuase of issues of k8s metrics and alloy( i will get back to this 
 
 step 8
 kubectl create namespace devops-agent
+in this look at debug.sh in k8s provisioning infra
+
+step 9 prepare the agent 
+Incident / Alert
+       |
+       v
+   LangGraph
+       |
+       v
+  Analyze Incident
+       |
+       v
+ Collect Evidence
+   /    |     \
+  /     |      \
+K8s  Prometheus  Loki
+  \     |      /
+   \    |     /
+       v
+  Analyze Evidence
+       |
+       v
+  Root Cause Analysis
+       |
+       v
+  Incident Report
+  add the state and the graph
+  uv run python -c "from devops_agent.agent.graph import graph; print(graph.invoke({'incident': {'description': 'Test incident'}}))"
+  changed the graph now to read logs and traces for k8s
+  uv run python -c "from devops_agent.agent.graph import graph; print(graph.invoke({'incident': {'description': 'Check pods', 'namespace': 'devops-agent'}}))"
+  ok now about promethus nodeport not recmmand but agent needs to access it 
+  #curl http://localhost:30090/-/ready
+  #curl http://localhost:30090/api/v1/query?query=up | jq
+  now made everything aysch collected from k8s and promethus added service and made sepration for clear graph
+   can see the graph workflow added this uv add --dev "langgraph-cli[inmem]"  with it json pointing to graph.py
+   fix the sequential added concurency 
+   Why I left it unconditional: We haven't implemented anomaly detection or defined what evidence should trigger additional log collection. speakig about 
+   loki after this to
+I dont know if u  know but we left the dertministic workflow and now we re trying the agent ? propably theres a note somewhere here
+step 10 , download the mcp and test
+to test we have to Test it in three stages: Kubernetes deployment, Prometheus connectivity, then MCP tool calls.
+rollout status with k8s and pod running
+connectivity curl -i -X POST http://localhost:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+  

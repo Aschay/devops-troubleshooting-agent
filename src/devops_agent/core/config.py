@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # Infrastructure
     postgres_database_url: str
     prometheus_url: str = "http://localhost:9090"
+    prometheus_mcp_url: str = "http://localhost:8080/mcp"
     loki_url: str = "http://localhost:3100"
     kubernetes_context: str | None = None
 

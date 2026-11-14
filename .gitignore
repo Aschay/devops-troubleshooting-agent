@@ -49,3 +49,8 @@ data/
 
 #debug file
 *.debug.sh
+*.readme.MD
+*.setup.MD
+
+#langgraph
+.langgraph_api/

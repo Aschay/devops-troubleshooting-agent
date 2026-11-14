@@ -93,6 +93,25 @@ spec:
         - name: storage
           persistentVolumeClaim:
             claimName: prometheus-pvc
+# ---
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: prometheus
+#   namespace: devops-agent
+# spec:
+#   type: ClusterIP
+#   selector:
+#     app: prometheus
+#   ports:
+#     - name: web
+#       port: 9090
+#       targetPort: 9090
+#       protocol: TCP
+
+
+
+#this only local dev
 ---
 apiVersion: v1
 kind: Service
@@ -100,11 +119,12 @@ metadata:
   name: prometheus
   namespace: devops-agent
 spec:
-  type: ClusterIP
+  type: NodePort
   selector:
     app: prometheus
   ports:
     - name: web
       port: 9090
       targetPort: 9090
+      nodePort: 30090
       protocol: TCP

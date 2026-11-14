@@ -1,22 +1,32 @@
-from kubernetes import client, config
-from kubernetes.config.config_exception import ConfigException
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
+from kubernetes_asyncio import client, config
+from kubernetes_asyncio.config import ConfigException
 
 from devops_agent.core.config import settings
 
 
-def get_kubernetes_client() -> client.ApiClient:
-    """Load Kubernetes configuration and return an API client."""
+@asynccontextmanager
+async def get_kubernetes_client() -> AsyncGenerator[client.ApiClient, None]:
+    """Load Kubernetes configuration and provide an async API client."""
     try:
-        config.load_kube_config(context=settings.kubernetes_context)
+        await config.load_kube_config(context=settings.kubernetes_context)
     except ConfigException:
-        config.load_incluster_config()
+        await config.load_incluster_config()
 
-    return client.ApiClient()
-
-
-def get_core_v1_api() -> client.CoreV1Api:
-    return client.CoreV1Api(get_kubernetes_client())
+    async with client.ApiClient() as api_client:
+        yield api_client
 
 
-def get_apps_v1_api() -> client.AppsV1Api:
-    return client.AppsV1Api(get_kubernetes_client())
+@asynccontextmanager
+async def get_core_v1_api() -> AsyncGenerator[client.CoreV1Api, None]:
+    async with get_kubernetes_client() as api_client:
+        yield client.CoreV1Api(api_client)
+
+
+@asynccontextmanager
+async def get_apps_v1_api() -> AsyncGenerator[client.AppsV1Api, None]:
+    async with get_kubernetes_client() as api_client:
+        yield client.AppsV1Api(api_client)
