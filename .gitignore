@@ -48,9 +48,12 @@ data/
 .ipynb_checkpoints/
 
 #debug file
-*.debug.sh
+*debug.sh
 *.readme.MD
 *.setup.MD
 
 #langgraph
 .langgraph_api/
+
+#gafana mcp server  config
+k8s/grafana-mcp-secrets.env

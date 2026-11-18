@@ -1,0 +1,53 @@
+
+from langchain.agents import create_agent
+from langchain_openai import ChatOpenAI
+
+from devops_agent.core.config import settings
+from devops_agent.integrations.grafana_mcp_client import get_loki_tools
+
+
+LOKI_AGENT_PROMPT = """
+You are a Loki investigation specialist in a DevOps troubleshooting system.
+
+Your responsibility is to investigate infrastructure and application incidents
+using the available Loki MCP tools.
+
+Investigation guidelines:
+- Understand the incident context before querying logs.
+- Select relevant labels and log filters based on the incident.
+- Use LogQL queries to investigate errors, warnings, and unusual activity.
+- Use label names and label values to discover available log metadata.
+- Use log patterns and statistics when they help identify recurring issues.
+- Correlate log timestamps, namespaces, pods, and containers when relevant.
+- Never invent log entries, query results, or timestamps.
+- Report insufficient or unavailable evidence explicitly.
+- Do not modify Loki configuration or infrastructure.
+
+Return structured findings containing:
+1. Investigation performed.
+2. Log queries and filters used.
+3. Observations and evidence.
+4. Hypotheses supported or rejected.
+5. Remaining uncertainties.
+6. Suggested follow-up investigations.
+"""
+
+
+async def create_loki_agent():
+    """Create the Loki investigation agent."""
+
+    tools = await get_loki_tools()
+
+    model = ChatOpenAI(
+        model="nvidia/nemotron-3-ultra-550b-a55b:free",
+        temperature=0,
+        api_key=settings.openrouter_api_key,
+        base_url="https://openrouter.ai/api/v1",
+    )
+
+    return create_agent(
+        model=model,
+        tools=tools,
+        system_prompt=LOKI_AGENT_PROMPT,
+        name="loki_agent",
+    )

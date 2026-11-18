@@ -79,3 +79,23 @@ curl -sG 'http://localhost:30031/loki/api/v1/query_range' \
   --data-urlencode 'query={namespace="devops-agent"}' \
   --data-urlencode 'limit=5' \
   | jq .
+
+## download local llm 
+#apply the manifest and pull an adequate image
+## inference on my machine is so bad , bad results for small made; big latency for big model
+# decide to go with online inference , use 3rd party llm many groq  
+
+## used mcp server
+## check 07 manifest
+## created specialized promethus specialzed agent and made use that mcp and i tested it
+
+
+## droped using promethus server now using grafana for both loki and promethus
+#create secretes for promethus server checj grafana-mcp-server.env
+#create secrets from that file with
+kubectl create secret generic grafana-mcp-credentials \
+  --namespace devops-agent \
+  --from-env-file=grafana-mcp-secrets.env
+
+## verify 
+kubectl get secret grafana-mcp-credentials -n devops-agent  

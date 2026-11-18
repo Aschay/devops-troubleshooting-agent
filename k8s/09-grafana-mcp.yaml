@@ -1,0 +1,109 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana-mcp
+  namespace: devops-agent
+  labels:
+    app: grafana-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana-mcp
+  template:
+    metadata:
+      labels:
+        app: grafana-mcp
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: grafana-mcp
+          image: grafana/mcp-grafana:2.0.2
+          imagePullPolicy: IfNotPresent
+
+          args:
+            - "-t"
+            - "streamable-http"
+            - "--address"
+            - ":8000"
+            - "--healthz-address"
+            - ":8081"
+            - "--allowed-hosts"
+            - "localhost:30081,127.0.0.1:30081,grafana-mcp.devops-agent.svc:8000,grafana-mcp.devops-agent.svc.cluster.local:8000"
+            - "--enabled-tools"
+            - "search,datasource,prometheus,loki"
+            - "--disable-write"
+            - "--usage-stats"
+            - "disabled"
+            - "--log-level"
+            - "info"
+
+          env:
+            - name: GRAFANA_URL
+              value: "http://grafana.devops-agent.svc:3000"
+
+            - name: GRAFANA_SERVICE_ACCOUNT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-mcp-credentials
+                  key: GRAFANA_SERVICE_ACCOUNT_TOKEN
+
+            - name: MCP_GRAFANA_SERVER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-mcp-credentials
+                  key: MCP_GRAFANA_SERVER_TOKEN
+
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana-mcp
+  namespace: devops-agent
+  labels:
+    app: grafana-mcp
+spec:
+  type: NodePort
+  selector:
+    app: grafana-mcp
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      nodePort: 30081
+      protocol: TCP

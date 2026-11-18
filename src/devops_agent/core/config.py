@@ -1,6 +1,6 @@
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
+import os
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -20,17 +20,15 @@ class Settings(BaseSettings):
     openrouter_api_key: str | None = None
 
     # Local LLM
-    ollama_model: str = "llama3.2:1b"
+    ollama_model: str = "qwen3:4b"
     ollama_timeout: int = 300
-    ollama_host: str = "http://localhost:11434"
+    ollama_host: str = "http://localhost:31434"
 
     # Observability
     langsmith_api_key: str | None = None
     langsmith_tracing: bool = False
     langsmith_endpoint: str | None = None
-
-   
-
+    
     # Telegram
     telegram_enabled: bool = False
     telegram_bot_token: str | None = None
@@ -39,8 +37,22 @@ class Settings(BaseSettings):
     # Infrastructure
     postgres_database_url: str
     prometheus_url: str = "http://localhost:9090"
-    prometheus_mcp_url: str = "http://localhost:8080/mcp"
+    prometheus_mcp_url: str = "http://localhost:38080/mcp"
     loki_url: str = "http://localhost:3100"
     kubernetes_context: str | None = None
+    
+    # Grafana MCP
+    grafana_mcp_url: str = "http://localhost:30081/mcp"
+    grafana_mcp_server_token: str
 
 settings = Settings()
+
+## langsmith tracing 
+
+os.environ["LANGSMITH_TRACING"] = str(settings.langsmith_tracing).lower()
+if settings.langsmith_api_key:
+    os.environ["LANGSMITH_API_KEY"] = settings.langsmith_api_key
+if settings.langsmith_endpoint:
+    os.environ["LANGSMITH_ENDPOINT"] = settings.langsmith_endpoint
+    
+    

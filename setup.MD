@@ -104,3 +104,69 @@ connectivity curl -i -X POST http://localhost:8080/mcp \
   -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
   
+moved from prometheus to grafana use mcp both for metrics , logs investigation for agents
+check debugs for that
+now lets check is the mcp server is working
+$ curl -i http://localhost:30081/mcp
+HTTP/1.1 403 Forbidden
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Date: Tue, 17 Nov 2026 13:07:39 GMT
+Content-Length: 28
+
+forbidden: host not allowed
+
+changes  parameters in agrs in deployement manifest
+
+source grafan-mcp-svr.env 
+and
+do curl -i http://localhost:30081/mcp \
+  -X POST \
+  -H "Authorization: Bearer $MCP_GRAFANA_SERVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"devops-agent-test","version":"1.0.0"}}}'
+
+curl -s http://localhost:30081/mcp \
+  -X POST \
+  -H "Authorization: Bearer $MCP_GRAFANA_SERVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2025-03-26" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+  | jq -r '.result.tools[].name'
+
+  curl -s http://localhost:30081/mcp \
+  -X POST \
+  -H "Authorization: Bearer $MCP_GRAFANA_SERVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2025-03-26" \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query_prometheus","arguments":{"datasourceUid":"PBFA97CFB590B2093","expr":"up","endTime":"now","queryType":"instant"}}}' \
+  | jq
+
+
+  curl -s http://localhost:30081/mcp \
+  -X POST \
+  -H "Authorization: Bearer $MCP_GRAFANA_SERVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2025-03-26" \
+  -d '{"jsonrpc":"2.0","id":5,"method":"tools/list","params":{}}' \
+  | jq '.result.tools[] | select(.name == "query_loki_logs")'
+
+  curl -s http://localhost:30081/mcp \
+  -X POST \
+  -H "Authorization: Bearer $MCP_GRAFANA_SERVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2025-03-26" \
+  -d '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"query_loki_logs","arguments":{"datasourceUid":"P8E80F9AEF21F6940","logql":"{namespace=\"devops-agent\"}","limit":5}}}' \
+  | jq
+
+  so far 
+Component	Current role	What it provides
+kube-state-metrics	Scraped by Prometheus	Kubernetes object state: Pods, Deployments, Nodes, Jobs, resource requests and limits
+Alloy	Logs collection	Discovers Pod logs and sends them to Loki; your current configuration is logs-only
+Prometheus	Metrics collection and storage	Scrapes Prometheus and kube-state-metrics
+Grafana	Visualization	Displays metrics and logs from Prometheus and Loki
