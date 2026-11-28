@@ -170,3 +170,112 @@ kube-state-metrics	Scraped by Prometheus	Kubernetes object state: Pods, Deployme
 Alloy	Logs collection	Discovers Pod logs and sends them to Loki; your current configuration is logs-only
 Prometheus	Metrics collection and storage	Scrapes Prometheus and kube-state-metrics
 Grafana	Visualization	Displays metrics and logs from Prometheus and Loki
+
+
+
+
+
+# Alertmanager → FastAPI Webhook Integration
+
+## 1. Goal
+
+Configure Prometheus Alertmanager to forward critical alerts to the local FastAPI DevOps Agent:
+
+```text
+http://host.docker.internal:8888/api/v1/alerts
+```
+
+## 2. Alertmanager configuration change
+
+File: `k8s/kube-prometheus/manifests/alertmanager-secret.yaml`
+
+Changes:
+- Added a `DevOpsAgent` receiver with a `webhook_configs` URL pointing to FastAPI.
+- Set `send_resolved: false`.
+- Changed the critical-alert route from receiver `Critical` to `DevOpsAgent`.
+- Preserved the existing Watchdog and InfoInhibitor routes.
+
+Applied the configuration:
+
+```bash
+kubectl apply -f kube-prometheus/manifests/alertmanager-secret.yaml
+```
+
+## 3. First problem: Alertmanager did not load the new configuration
+
+Although the Kubernetes Secret was updated, the Alertmanager API still showed the old configuration:
+- No `DevOpsAgent` receiver.
+- Critical alerts were still routed to `Critical`.
+
+## 4. Restart and second problem
+
+Restarted the Alertmanager StatefulSet:
+
+```bash
+kubectl rollout restart statefulset alertmanager-main -n monitoring
+```
+
+Pods 0 and 1 remained running, but pod 2 became stuck:
+
+```text
+alertmanager-main-2   0/2   Init:0/1
+```
+
+We deleted pod 2 to recreate it, but it became stuck again.
+
+## 5. Root cause identified
+
+The StatefulSet mounts the operator-generated Secret:
+
+`alertmanager-main-generated`
+
+There are two Secrets involved:
+
+| Secret | Purpose |
+|---|---|
+| `alertmanager-main` | Source configuration containing the webhook settings |
+| `alertmanager-main-generated` | Operator-generated compressed configuration mounted by Alertmanager |
+
+The source Secret contained the correct configuration, but the generated Secret was initially empty.
+
+As a result, the `init-config-reloader` container could not complete initialization, preventing Alertmanager pod 2 from starting.
+
+## 6. Fix: Trigger Prometheus Operator reconciliation
+
+We forced a fresh reconciliation by updating the Alertmanager resource annotation:
+
+```bash
+kubectl annotate alertmanager main -n monitoring troubleshooting/reconcile="$(date +%s)" --overwrite
+```
+
+The Prometheus Operator regenerated the configuration Secret.
+
+Confirmed output:
+
+```text
+alertmanager-main-generated
+
+Data
+====
+alertmanager.yaml.gz: 373 bytes
+```
+
+The generated Secret was successfully populated.
+
+## 7. Current status
+
+| Component | Status |
+|---|---|
+| FastAPI webhook endpoint | Configured |
+| Alertmanager source Secret | Correct |
+| Prometheus Operator | Healthy |
+| Generated Secret | Populated |
+| Alertmanager pod 2 | Recovery not yet verified |
+| Webhook delivery to FastAPI | Not yet tested |
+
+## 8. Remaining verification
+
+1. Verify all three Alertmanager pods reach `2/2 Running`.
+2. Check the active Alertmanager configuration through its API and confirm the `DevOpsAgent` receiver is loaded.
+3. Trigger a test alert and verify that FastAPI receives the webhook.
+4. Verify that the Coordinator Agent starts investigating the alert.

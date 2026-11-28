@@ -1,6 +1,6 @@
 
 from langchain.agents import create_agent
-from langchain_openai import ChatOpenAI
+from langchain_nvidia_ai_endpoints import ChatNVIDIA
 
 from devops_agent.core.config import settings
 from devops_agent.integrations.grafana_mcp_client import get_loki_tools
@@ -38,11 +38,13 @@ async def create_loki_agent():
 
     tools = await get_loki_tools()
 
-    model = ChatOpenAI(
-        model="nvidia/nemotron-3-ultra-550b-a55b:free",
+    model = ChatNVIDIA(
+        model="nvidia/nemotron-3.5-lightning-30b-a3b",
+        api_key=settings.nvidia_api_key,
         temperature=0,
-        api_key=settings.openrouter_api_key,
-        base_url="https://openrouter.ai/api/v1",
+        max_tokens=4096,
+        reasoning_budget=2048,
+        chat_template_kwargs={"enable_thinking": True},
     )
 
     return create_agent(
