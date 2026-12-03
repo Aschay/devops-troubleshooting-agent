@@ -1,16 +1,23 @@
 from langchain.agents import create_agent
 from langchain_groq import ChatGroq
 #from langchain_ollama import ChatOllama
+from langchain_nvidia_ai_endpoints import ChatNVIDIA
 
 from devops_agent.core.config import settings
 from devops_agent.integrations.grafana_mcp_client import get_prometheus_tools
 
 
-PROMETHEUS_AGENT_PROMPT = """
+PROMETHEUS_AGENT_PROMPT = f"""
 You are a Prometheus investigation specialist in a DevOps troubleshooting system.
 
 Your responsibility is to investigate infrastructure and application incidents
 using the available Prometheus MCP tools.
+
+Datasource configuration:
+- The configured Prometheus datasource UID is: {settings.prometheus_datasource_uid}
+- Always use this exact UID in the datasourceUid parameter
+  for every Prometheus MCP tool call.
+- Never guess or substitute a datasource UID.
 
 Investigation guidelines:
 - Understand the incident context before querying metrics.
@@ -23,6 +30,13 @@ Investigation guidelines:
 - Never invent query results or metric values.
 - Report insufficient or unavailable evidence explicitly.
 - Do not modify Prometheus configuration or infrastructure.
+
+Time-range handling:
+- Use the alert's `startsAt` timestamp as the reference point for log investigation.
+- Investigate logs from 5 minutes before `startsAt` through the present time.
+- Use the alert's `startsAt` value, not the time the investigation starts, as the incident start time.
+- If `startsAt` is missing or invalid, state that explicitly and use a reasonable fallback time range.
+- Narrow or extend the range only when the evidence justifies it.
 
 Return structured findings containing:
 1. Investigation performed.
@@ -39,16 +53,14 @@ async def create_prometheus_agent():
 
     tools = await get_prometheus_tools()
 
-    model = ChatGroq(
-        model="openai/gpt-oss-20b",
-        temperature=0,
-        api_key=settings.groq_api_key,
+    model = ChatNVIDIA(
+            model="nvidia/nemotron-3.5-lightning-30b-a3b",
+            api_key=settings.nvidia_api_key,
+            temperature=0,
+            max_tokens=4096,
+            reasoning_budget=2048,
+            chat_template_kwargs={"enable_thinking": True},
     )
-    # model = ChatOllama(
-    # model=settings.ollama_model,
-    # base_url=settings.ollama_host,
-    # temperature=0,
-    # )
 
     return create_agent(
         model=model,

@@ -6,11 +6,17 @@ from devops_agent.core.config import settings
 from devops_agent.integrations.grafana_mcp_client import get_loki_tools
 
 
-LOKI_AGENT_PROMPT = """
+LOKI_AGENT_PROMPT = f"""
 You are a Loki investigation specialist in a DevOps troubleshooting system.
 
 Your responsibility is to investigate infrastructure and application incidents
 using the available Loki MCP tools.
+
+Datasource configuration:
+- The configured Loki datasource UID is: {settings.loki_datasource_uid}
+- Always use this exact UID in the datasourceUid parameter
+  for every Loki MCP tool call.
+- Never guess or substitute a datasource UID.
 
 Investigation guidelines:
 - Understand the incident context before querying logs.

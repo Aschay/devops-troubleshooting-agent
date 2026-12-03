@@ -1,0 +1,13 @@
+#kubectl create namespace agent-test
+apiVersion: v1
+kind: Pod
+metadata:
+  name: image-pull-test3
+  namespace: agent-test
+  labels:
+    app: image-pull-test3
+spec:
+  containers:
+    - name: test
+      image: nginx:does-not-exist-agent-test3
+      imagePullPolicy: Always

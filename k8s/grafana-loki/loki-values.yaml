@@ -13,6 +13,10 @@ singleBinary:
       - ReadWriteOnce
     whenDeleted: Retain
     whenScaled: Retain
+# Disable the rules sidecar.
+sidecar:
+  rules:
+    enabled: false    
 
 gateway:
   enabled: false
@@ -96,6 +100,15 @@ monitoring:
   alerts:
     enabled: true
   dashboards:
-    enabled: true
+    enabled: false
+
+memcached:
+  enabled: false
+  serviceAccount:
+    create: false
+
+rbac:
+  namespaced: true    
+
 ##still had to manually delete thanos, blooming sa etc ..  check before apply 
-##helm template loki grafana-community/loki --version 21.3.1 -n monitoring -f loki-values.yaml > loki.yaml
+##helm template loki grafana-community/loki --version 21.3.1 -n monitoring -f loki-values.yaml > loki-test.yaml

@@ -21,7 +21,7 @@ spec:
       app.kubernetes.io/name: alertmanager
       app.kubernetes.io/part-of: kube-prometheus
       app.kubernetes.io/version: 0.34.1
-  replicas: 3
+  replicas: 3 #1 changed to one for my local cluser
   resources:
     limits:
       cpu: 100m

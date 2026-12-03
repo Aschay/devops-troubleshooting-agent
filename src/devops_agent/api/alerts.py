@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 from devops_agent.agent.coordinator_agent import create_coordinator_agent
 
+from devops_agent.integrations.telegram_bot import send_alert_report
+
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +100,7 @@ async def _investigate_alerts(
 
         final_message = response["messages"][-1].content
         logger.info("Alert investigation completed: %s", final_message)
+        await send_alert_report(final_message)
 
     except Exception:
         logger.exception(

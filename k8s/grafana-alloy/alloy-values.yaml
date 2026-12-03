@@ -3,9 +3,44 @@ controller:
   type: deployment
   replicas: 1
 
+  # Writable storage for Alloy's WAL and internal state.
+  volumes:
+    extra:
+      - name: storage
+        emptyDir: {}
+
+global:
+  podSecurityContext:
+    fsGroup: 473
+
 alloy:
   mounts:
     varlog: false
+    dockercontainers: false
+
+    # Keep Alloy's storage writable with a read-only root filesystem.
+    extra:
+      - name: storage
+        mountPath: /tmp/alloy
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 473
+    runAsGroup: 473
+    seccompProfile:
+      type: RuntimeDefault
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
   configMap:
     content: |
@@ -14,12 +49,32 @@ alloy:
         format = "logfmt"
       }
 
-      // Discover Pods across the cluster.
+      // Kubernetes discovery components.
       discovery.kubernetes "pods" {
         role = "pod"
       }
 
-      // Attach useful Kubernetes metadata to log targets.
+      discovery.kubernetes "nodes" {
+        role = "node"
+      }
+
+      discovery.kubernetes "services" {
+        role = "service"
+      }
+
+      discovery.kubernetes "endpoints" {
+        role = "endpoints"
+      }
+
+      discovery.kubernetes "endpointslices" {
+        role = "endpointslice"
+      }
+
+      discovery.kubernetes "ingresses" {
+        role = "ingress"
+      }
+
+      // Attach Kubernetes metadata to pod log targets.
       discovery.relabel "pod_logs" {
         targets = discovery.kubernetes.pods.targets
 
@@ -39,6 +94,21 @@ alloy:
           source_labels = ["__meta_kubernetes_pod_container_name"]
           action        = "replace"
           target_label  = "container"
+        }
+
+        // Prefer the standard Kubernetes app label when present.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app"]
+          regex         = "(.+)"
+          action        = "replace"
+          target_label  = "app"
+        }
+
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          regex         = "(.+)"
+          action        = "replace"
+          target_label  = "app"
         }
 
         rule {
@@ -88,9 +158,47 @@ alloy:
         }
       }
 
-      // Send logs to the existing Loki instance.
+      // Send logs to Loki.
       loki.write "default" {
         endpoint {
           url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
         }
       }
+
+# Preserve the restricted permissions from the existing applied ClusterRole.
+rbac:
+  create: true
+  namespaces: []
+
+  rules:
+    - apiGroups: [""]
+      resources:
+        - pods
+        - pods/log
+        - namespaces
+        - events
+        - services
+        - endpoints
+      verbs: ["get", "list", "watch"]
+
+    - apiGroups: ["discovery.k8s.io"]
+      resources:
+        - endpointslices
+      verbs: ["get", "list", "watch"]
+
+    - apiGroups: ["networking.k8s.io"]
+      resources:
+        - ingresses
+      verbs: ["get", "list", "watch"]
+
+  clusterRules:
+    - apiGroups: [""]
+      resources:
+        - nodes
+      verbs: ["get", "list", "watch"]
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: true
+
+# helm template alloy grafana/alloy --version 1.16.0 -n monitoring -f alloy-values.yaml > alloy.yaml  

@@ -1,0 +1,47 @@
+# Preserve the existing Ollama version
+image:
+  tag: "0.40.16"
+
+# Disable Kubernetes API token mounting
+serviceAccount:
+  automount: false
+
+# Pod-level security settings
+podSecurityContext: {}
+
+# No special scheduling priority
+priorityClassName: ""
+
+# Container-level security settings
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+# Use persistent storage
+persistentVolume:
+  enabled: true
+  existingClaim: ollama-pvc
+
+# Single Ollama instance
+replicaCount: 1
+
+# Avoid overlapping PVC mounts during updates
+updateStrategy:
+  type: Recreate
+
+# Create the Ollama PVC
+extraObjects:
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata:
+      name: ollama-pvc
+      namespace: monitoring
+    spec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: hostpath
+      resources:
+        requests:
+          storage: 10Gi

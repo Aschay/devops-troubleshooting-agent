@@ -69,5 +69,5 @@ kubernetes_tools = [
     discover_resources,
     list_resources,
     get_resource,
-    watch_resources,
+    #watch_resources,
 ]

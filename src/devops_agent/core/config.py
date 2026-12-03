@@ -44,7 +44,10 @@ class Settings(BaseSettings):
     # Grafana MCP
     grafana_mcp_url: str = "http://localhost:30081/mcp"
     grafana_mcp_server_token: str
-
+    
+    #grafana config datasources
+    prometheus_datasource_uid: str
+    loki_datasource_uid: str
 settings = Settings()
 
 ## langsmith tracing 
