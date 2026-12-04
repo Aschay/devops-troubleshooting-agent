@@ -1,4 +1,3 @@
-
 import uuid
 from datetime import datetime
 
@@ -22,6 +21,23 @@ class Incident(Base):
         String(20),
         nullable=False,
         default="open",
+    )
+
+    investigation_status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+
+    last_investigated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    investigation_thread_id: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(

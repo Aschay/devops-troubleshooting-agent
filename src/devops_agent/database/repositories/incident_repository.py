@@ -2,6 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_agent.database.models import (
@@ -10,7 +11,6 @@ from devops_agent.database.models import (
     IncidentAlert,
 )
 
-from sqlalchemy import text
 
 class IncidentRepository:
     def __init__(self, session: AsyncSession):
@@ -73,11 +73,37 @@ class IncidentRepository:
         status: str,
     ) -> None:
         incident.status = status
+
     async def lock_fingerprint(self, fingerprint: str) -> None:
         await self.session.execute(
-              text(
-                   "SELECT pg_advisory_xact_lock(hashtextextended(:fingerprint, 0))"
-                   ),
-        {"fingerprint": fingerprint},
-    )    
-        
+            text(
+                "SELECT pg_advisory_xact_lock("
+                "hashtextextended(:fingerprint, 0))"
+            ),
+            {"fingerprint": fingerprint},
+        )
+
+    async def claim_pending_incidents(
+        self,
+        incident_ids: list[UUID],
+        thread_id: str,
+    ) -> list[UUID]:
+        if not incident_ids:
+            return []
+
+        statement = (
+            update(Incident)
+            .where(
+                Incident.id.in_(incident_ids),
+                Incident.status == "open",
+                Incident.investigation_status == "pending",
+            )
+            .values(
+                investigation_status="running",
+                investigation_thread_id=thread_id,
+            )
+            .returning(Incident.id)
+        )
+
+        result = await self.session.execute(statement)
+        return list(result.scalars().all())
