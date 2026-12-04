@@ -65,6 +65,7 @@ resources:
   - ./manifests/prometheusOperator-service.yaml
   - ./manifests/prometheusOperator-serviceAccount.yaml
   - ./manifests/prometheusOperator-serviceMonitor.yaml
+  - ./manifests/grafana-pvc.yaml #local persistant storage
 
 
 patches:
@@ -99,17 +100,17 @@ patches:
       - op: remove
         path: /spec/ingress/1        
   # Remove unsupported mount propagation on Docker Desktop.
-  # - target:
-  #     group: apps
-  #     version: v1
-  #     kind: DaemonSet
-  #     name: node-exporter
-  #     namespace: monitoring
-  #   patch: |-
-  #     - op: remove
-  #       path: /spec/template/spec/containers/0/volumeMounts/0/mountPropagation
-  #     - op: remove
-  #       path: /spec/template/spec/containers/0/volumeMounts/1/mountPropagation
+  - target:
+      group: apps
+      version: v1
+      kind: DaemonSet
+      name: node-exporter
+      namespace: monitoring
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/containers/0/volumeMounts/0/mountPropagation
+      - op: remove
+        path: /spec/template/spec/containers/0/volumeMounts/1/mountPropagation
   ## or patch existing  node-exporter ds with
 #kubectl patch daemonset node-exporter -n monitoring --type=strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"node-exporter","volumeMounts":[{"name":"root","mountPath":"/host/root","mountPropagation":null}]}]}}}}'
 #kubectl patch daemonset node-exporter -n monitoring --type=strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"node-exporter","volumeMounts":[{"name":"sys","mountPath":"/host/sys","mountPropagation":null}]}]}}}}'
@@ -150,3 +151,43 @@ patches:
               }
             ]
           }
+  # Increase Grafana resources.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: grafana
+      namespace: monitoring
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: grafana
+        namespace: monitoring
+      spec:
+        template:
+          spec:
+            containers:
+              - name: grafana
+                resources:
+                  requests:
+                    cpu: 250m
+                    memory: 512Mi
+                  limits:
+                    cpu: 500m
+                    memory: 1Gi
+
+  # Replace Grafana's ephemeral storage with the PVC.
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: grafana
+      namespace: monitoring
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/volumes/0/emptyDir
+      - op: add
+        path: /spec/template/spec/volumes/0/persistentVolumeClaim
+        value:
+          claimName: grafana-pvc

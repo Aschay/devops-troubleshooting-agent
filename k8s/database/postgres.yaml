@@ -1,8 +1,9 @@
+
 apiVersion: v1
 kind: Secret
 metadata:
   name: postgres-secret
-  namespace: devops-agent
+  namespace: monitoring
 type: Opaque
 stringData:
   POSTGRES_USER: dev_user
@@ -14,21 +15,22 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: postgres-pvc
-  namespace: devops-agent
+  namespace: monitoring
 spec:
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 512Mi
+      storage: 1Gi
 
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: postgres
-  namespace: devops-agent
+  namespace: monitoring
 spec:
+  serviceName: postgres
   replicas: 1
   selector:
     matchLabels:
@@ -38,11 +40,30 @@ spec:
       labels:
         app: postgres
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
       containers:
         - name: postgres
           image: postgres:17.11-bookworm
           ports:
-            - containerPort: 5432
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
+
           env:
             - name: POSTGRES_USER
               valueFrom:
@@ -59,9 +80,24 @@ spec:
                 secretKeyRef:
                   name: postgres-secret
                   key: POSTGRES_DB
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+
           volumeMounts:
             - name: postgres-storage
               mountPath: /var/lib/postgresql/data
+
+          startupProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - dev_user
+                - -d
+                - dev_db
+            failureThreshold: 30
+            periodSeconds: 5
+
           readinessProbe:
             exec:
               command:
@@ -70,8 +106,8 @@ spec:
                 - dev_user
                 - -d
                 - dev_db
-            initialDelaySeconds: 5
             periodSeconds: 5
+
           livenessProbe:
             exec:
               command:
@@ -80,8 +116,8 @@ spec:
                 - dev_user
                 - -d
                 - dev_db
-            initialDelaySeconds: 15
             periodSeconds: 10
+
       volumes:
         - name: postgres-storage
           persistentVolumeClaim:
@@ -92,7 +128,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: postgres
-  namespace: devops-agent
+  namespace: monitoring
 spec:
   type: ClusterIP
   selector:
@@ -100,5 +136,5 @@ spec:
   ports:
     - name: postgres
       port: 5432
-      targetPort: 5432
+      targetPort: postgres
       protocol: TCP

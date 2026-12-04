@@ -18,13 +18,15 @@ dependencies = [
     "psycopg[binary]>=3.3.8",
     "pydantic-settings>=2.16.2",
     "python-telegram-bot>=22.8",
-    "sqlalchemy>=2.1.8",
+    "sqlalchemy[asyncio]>=2.1.8",
     "langchain-ollama>=1.1.0",
     "langchain-openai>=1.8.0",
     "langchain-google-genai>=4.5.0",
     "langchain-cohere>=0.6.0",
     "uvicorn[standard]>=0.54.0",
     "langchain-nvidia-ai-endpoints>=1.5.0",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "alembic>=1.20.1",
 ]
 
 [project.scripts]

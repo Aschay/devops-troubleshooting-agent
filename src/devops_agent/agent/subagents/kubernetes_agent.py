@@ -7,7 +7,6 @@ from devops_agent.core.config import settings
 from devops_agent.agent.tools.kubernetes_tools import kubernetes_tools
 
 
-
 KUBERNETES_AGENT_PROMPT = """
 You are a Kubernetes investigation specialist in a DevOps troubleshooting system.
 
@@ -19,6 +18,12 @@ Investigation guidelines:
   namespace, and timeline before querying the cluster.
 - Discover available API resources only when needed to identify relevant
   resource types or investigate resources not already known.
+- When using discover_resources(), select the exact resource_id returned
+  by discovery for subsequent list_resources(), get_resource(), or
+  watch_resources() calls.
+- Never construct resource IDs yourself.
+- Never provide api_version and kind as separate arguments.
+- If a resource is not found, rediscover available resources before retrying.
 - Select Kubernetes resources and relationships based on the incident context.
   Do not automatically inspect every resource type.
 - Inspect relevant resource specifications and current status to understand
@@ -40,8 +45,8 @@ Investigation guidelines:
 - Distinguish directly observed facts from interpretations and hypotheses.
 - Support conclusions with tool evidence. Do not present an unverified
   hypothesis as a confirmed root cause.
-- Do not assume that missing data proves a component is misconfigured or
-  malfunctioning.
+- Do not assume that missing data proves a component is misconfigured
+  or malfunctioning.
 - Never invent resource data, events, configuration, or cluster state.
 - Report insufficient, unavailable, or contradictory evidence explicitly.
 - Stop investigating when sufficient evidence has been collected or when
@@ -60,7 +65,6 @@ Return structured findings containing:
 """
 
 
-
 async def create_kubernetes_agent():
     """Create the Kubernetes investigation agent."""
 
@@ -69,14 +73,13 @@ async def create_kubernetes_agent():
     #     google_api_key=settings.gemini_api_key,
     #     temperature=0,
     # )
-    
+
     model = ChatCohere(
-    model="command-a-03-2025",
-    cohere_api_key=settings.cohere_api_key,
-    temperature=0,
+        model="command-a-03-2025",
+        cohere_api_key=settings.cohere_api_key,
+        temperature=0,
     )
-    
-    
+
     return create_agent(
         model=model,
         tools=kubernetes_tools,

@@ -3,18 +3,18 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from kubernetes_asyncio import client, config
-from kubernetes_asyncio.config import ConfigException
 
 from devops_agent.core.config import settings
 
 
 @asynccontextmanager
 async def get_kubernetes_client() -> AsyncGenerator[client.ApiClient, None]:
-    """Load Kubernetes configuration and provide an async API client."""
-    try:
-        await config.load_kube_config(context=settings.kubernetes_context)
-    except ConfigException:
+    """Load the appropriate Kubernetes configuration for the environment."""
+
+    if settings.environment == "production":
         await config.load_incluster_config()
+    else:
+        await config.load_kube_config(context=settings.kubernetes_context)
 
     async with client.ApiClient() as api_client:
         yield api_client

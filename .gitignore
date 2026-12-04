@@ -61,3 +61,6 @@ k8s/grafana-mcp-secrets.env
 k8s/grafan-mcp-server/grafana-mcp-secrets.env
 .env
 *.env
+
+# Alembic
+alembic/__pycache__/

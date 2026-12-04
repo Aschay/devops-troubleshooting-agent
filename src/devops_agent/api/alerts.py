@@ -1,14 +1,13 @@
 
-import asyncio
 import json
 import logging
 from typing import Any
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
-from devops_agent.agent.coordinator_agent import create_coordinator_agent
-
+from devops_agent.database.services.incident_service import IncidentService
 from devops_agent.integrations.telegram_bot import send_alert_report
 
 
@@ -16,8 +15,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["Alertmanager"])
 
-_coordinator_agent = None
-_coordinator_lock = asyncio.Lock()
+incident_service = IncidentService()
 
 
 class AlertmanagerWebhook(BaseModel):
@@ -32,18 +30,6 @@ class AlertmanagerWebhook(BaseModel):
     )
 
     model_config = {"populate_by_name": True, "extra": "allow"}
-
-
-async def _get_coordinator():
-    """Create the coordinator once and reuse it."""
-    global _coordinator_agent
-
-    if _coordinator_agent is None:
-        async with _coordinator_lock:
-            if _coordinator_agent is None:
-                _coordinator_agent = await create_coordinator_agent()
-
-    return _coordinator_agent
 
 
 def _build_incident_message(
@@ -66,7 +52,9 @@ def _build_incident_message(
     return (
         "Investigate the following Prometheus Alertmanager alert group.\n\n"
         "Investigation constraints:\n"
-        "- First assess whether the alert contains enough context for investigation.\n"
+        "- Investigate the supplied alerts together as one group.\n"
+        "- Determine whether alerts are related or represent independent problems.\n"
+        "- First assess whether the alerts contain enough context for investigation.\n"
         "- Select only specialists relevant to the alert symptoms and available evidence.\n"
         "- Do not automatically invoke all specialists.\n"
         "- Avoid broad cluster-wide investigations.\n"
@@ -85,27 +73,48 @@ def _build_incident_message(
 async def _investigate_alerts(
     alerts: list[dict[str, Any]],
     webhook: AlertmanagerWebhook,
+    coordinator,
+    incident_ids: list[UUID],
 ) -> None:
     try:
-        coordinator = await _get_coordinator()
         incident_message = _build_incident_message(alerts, webhook)
+
+        # Use a fresh LangGraph thread for each investigation batch.
+        thread_id = f"investigation:{uuid4()}"
+
+        logger.info(
+            "Starting grouped investigation for %d alerts and incidents %s",
+            len(alerts),
+            incident_ids,
+        )
 
         response = await coordinator.ainvoke(
             {
                 "messages": [
                     {"role": "user", "content": incident_message}
                 ]
-            }
+            },
+            config={
+                "configurable": {
+                    "thread_id": thread_id,
+                }
+            },
         )
 
         final_message = response["messages"][-1].content
-        logger.info("Alert investigation completed: %s", final_message)
+
+        logger.info(
+            "Grouped investigation completed for incidents %s: %s",
+            incident_ids,
+            final_message,
+        )
+
         await send_alert_report(final_message)
 
     except Exception:
         logger.exception(
-            "Alert investigation failed for group %s",
-            webhook.group_key,
+            "Grouped investigation failed for incidents %s",
+            incident_ids,
         )
 
 
@@ -113,29 +122,60 @@ async def _investigate_alerts(
 async def receive_alertmanager_webhook(
     webhook: AlertmanagerWebhook,
     background_tasks: BackgroundTasks,
+    request: Request,
 ):
-    firing_alerts = [
-        alert
+    # Normalize individual alert statuses.
+    alerts = [
+        {
+            **alert,
+            "status": alert.get("status", webhook.status),
+        }
         for alert in webhook.alerts
-        if alert.get("status", webhook.status) == "firing"
     ]
 
-    if not firing_alerts:
+    # Persist and deduplicate individual alert events.
+    incidents_to_investigate = (
+        await incident_service.process_alert_events(alerts)
+    )
+
+    if not incidents_to_investigate:
         return {
             "status": "accepted",
-            "message": "No firing alerts to investigate.",
-            "firing_alerts": 0,
+            "message": "Events persisted. No new incidents require investigation.",
+            "investigations_queued": 0,
         }
 
+    # Collect newly created incidents from this notification.
+    fingerprints = set(incidents_to_investigate)
+
+    alerts_to_investigate = [
+        alert
+        for alert in alerts
+        if alert.get("fingerprint") in fingerprints
+    ]
+
+    if not alerts_to_investigate:
+        return {
+            "status": "accepted",
+            "message": "Events persisted. No alerts require investigation.",
+            "investigations_queued": 0,
+        }
+
+    incident_ids = list(incidents_to_investigate.values())
+
+    # Queue one investigation for the entire Alertmanager notification.
     background_tasks.add_task(
         _investigate_alerts,
-        firing_alerts,
+        alerts_to_investigate,
         webhook,
+        request.app.state.coordinator,
+        incident_ids,
     )
 
     return {
         "status": "accepted",
-        "message": "Alert investigation queued.",
-        "firing_alerts": len(firing_alerts),
+        "message": "Incidents created and grouped investigation queued.",
+        "investigations_queued": 1,
+        "incident_count": len(incident_ids),
         "group_key": webhook.group_key,
     }

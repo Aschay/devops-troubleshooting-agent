@@ -11,38 +11,44 @@ from devops_agent.services.kubernetes_service import (
 
 @tool
 async def discover_resources() -> list[dict]:
-    """Discover available Kubernetes API resources, including CRDs."""
+    """Discover available Kubernetes API resources, including CRDs.
+
+    Returns resource_id values that must be used by the other
+    Kubernetes resource tools.
+    """
 
     return await discover_kubernetes_resources()
 
 
 @tool
 async def list_resources(
-    api_version: str,
-    kind: str,
+    resource_id: str,
     namespace: str | None = None,
 ) -> dict:
-    """List Kubernetes resources by API version and kind."""
+    """List instances of a Kubernetes resource.
+
+    Use an exact resource_id returned by discover_resources().
+    """
 
     return await list_kubernetes_resources(
-        api_version=api_version,
-        kind=kind,
+        resource_id=resource_id,
         namespace=namespace,
     )
 
 
 @tool
 async def get_resource(
-    api_version: str,
-    kind: str,
+    resource_id: str,
     name: str,
     namespace: str | None = None,
 ) -> dict:
-    """Retrieve a Kubernetes resource by API version, kind, and name."""
+    """Retrieve a Kubernetes resource by name.
+
+    Use an exact resource_id returned by discover_resources().
+    """
 
     return await get_kubernetes_resource(
-        api_version=api_version,
-        kind=kind,
+        resource_id=resource_id,
         name=name,
         namespace=namespace,
     )
@@ -50,16 +56,17 @@ async def get_resource(
 
 @tool
 async def watch_resources(
-    api_version: str,
-    kind: str,
+    resource_id: str,
     namespace: str | None = None,
     timeout_seconds: int = 30,
 ) -> list[dict]:
-    """Watch Kubernetes resource changes for a limited time."""
+    """Watch a Kubernetes resource.
+
+    Use an exact resource_id returned by discover_resources().
+    """
 
     return await watch_kubernetes_resources(
-        api_version=api_version,
-        kind=kind,
+        resource_id=resource_id,
         namespace=namespace,
         timeout_seconds=timeout_seconds,
     )
@@ -69,5 +76,5 @@ kubernetes_tools = [
     discover_resources,
     list_resources,
     get_resource,
-    #watch_resources,
+    # watch_resources,
 ]

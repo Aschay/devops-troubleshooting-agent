@@ -3,6 +3,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from devops_agent.api.alerts import router as alerts_router
+from devops_agent.agent.coordinator_agent import create_coordinator_agent
+from devops_agent.agent.persistence.checkpointer import create_checkpointer
+
 from devops_agent.integrations.telegram_bot import (
     start_telegram_bot,
     stop_telegram_bot,
@@ -11,9 +14,14 @@ from devops_agent.integrations.telegram_bot import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await start_telegram_bot()
-    yield
-    await stop_telegram_bot()
+    async with create_checkpointer() as checkpointer:
+        app.state.coordinator = await create_coordinator_agent(checkpointer)
+
+        await start_telegram_bot()
+        try:
+            yield
+        finally:
+            await stop_telegram_bot()
 
 
 app = FastAPI(

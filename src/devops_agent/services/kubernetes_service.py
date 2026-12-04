@@ -20,6 +20,18 @@ BLOCKED_KINDS = {
 }
 
 
+def _is_allowed(resource) -> bool:
+    return (
+        resource.name not in BLOCKED_RESOURCES
+        and resource.kind not in BLOCKED_KINDS
+    )
+
+
+def _resource_id(resource) -> str:
+    """Build a stable identifier from discovered API metadata."""
+    return f"{resource.group_version}/{resource.name}"
+
+
 async def discover_resources() -> list[dict]:
     """Discover available Kubernetes API resources, including CRDs."""
 
@@ -33,13 +45,11 @@ async def discover_resources() -> list[dict]:
             if isinstance(resource, ResourceList):
                 continue
 
-            if (
-                resource.name in BLOCKED_RESOURCES
-                or resource.kind in BLOCKED_KINDS
-            ):
+            if not _is_allowed(resource):
                 continue
 
             discovered.append({
+                "resource_id": _resource_id(resource),
                 "name": resource.name,
                 "kind": resource.kind,
                 "api_version": resource.group_version,
@@ -49,37 +59,63 @@ async def discover_resources() -> list[dict]:
 
         return discovered
 
-async def _get_resource(client, api_version: str, kind: str):
-    """Resolve a resource and enforce resource exclusions."""
 
-    resource = await client.resources.get(
-        api_version=api_version,
-        kind=kind,
-    )
+async def _get_resource(
+    client: DynamicClient,
+    resource_id: str,
+    required_verb: str,
+):
+    """Resolve a resource using its exact discovered identifier."""
 
-    if (
-        resource.name in BLOCKED_RESOURCES
-        or resource.kind in BLOCKED_KINDS
-    ):
+    resources = await client.resources.search()
+
+    matches = [
+        resource
+        for resource in resources
+        if not isinstance(resource, ResourceList)
+        and _resource_id(resource) == resource_id
+    ]
+
+    if not matches:
+        raise LookupError(
+            f"Kubernetes resource '{resource_id}' was not found. "
+            "Call discover_resources() to obtain valid resource IDs."
+        )
+
+    if len(matches) != 1:
+        raise ValueError(
+            f"Resource identifier '{resource_id}' is not unique."
+        )
+
+    resource = matches[0]
+
+    if not _is_allowed(resource):
         raise PermissionError(
-            f"Access to resource kind '{kind}' is restricted."
+            f"Access to resource '{resource_id}' is restricted."
+        )
+
+    if required_verb not in resource.verbs:
+        raise PermissionError(
+            f"Operation '{required_verb}' is not supported "
+            f"for resource '{resource_id}'."
         )
 
     return resource
 
 
 async def list_resources(
-    api_version: str,
-    kind: str,
+    resource_id: str,
     namespace: str | None = None,
 ) -> dict:
-    """List instances of a Kubernetes resource."""
+    """List instances of a discovered Kubernetes resource."""
 
     async with get_kubernetes_client() as api_client:
         client = await DynamicClient(api_client)
 
         resource = await _get_resource(
-            client, api_version, kind
+            client,
+            resource_id,
+            "list",
         )
 
         if resource.namespaced and namespace:
@@ -91,23 +127,24 @@ async def list_resources(
 
 
 async def get_resource(
-    api_version: str,
-    kind: str,
+    resource_id: str,
     name: str,
     namespace: str | None = None,
 ) -> dict:
-    """Retrieve a specific Kubernetes resource."""
+    """Retrieve a specific instance of a discovered resource."""
 
     async with get_kubernetes_client() as api_client:
         client = await DynamicClient(api_client)
 
         resource = await _get_resource(
-            client, api_version, kind
+            client,
+            resource_id,
+            "get",
         )
 
         if resource.namespaced and not namespace:
             raise ValueError(
-                f"Namespace is required for {kind}."
+                f"Namespace is required for {resource.kind}."
             )
 
         result = await resource.get(
@@ -116,19 +153,22 @@ async def get_resource(
         )
 
         return result.to_dict()
+
+
 async def watch_resources(
-    api_version: str,
-    kind: str,
+    resource_id: str,
     namespace: str | None = None,
     timeout_seconds: int = 30,
 ) -> list[dict]:
-    """Watch Kubernetes resource changes for a limited period."""
+    """Watch changes to a discovered Kubernetes resource."""
 
     async with get_kubernetes_client() as api_client:
         client = await DynamicClient(api_client)
 
         resource = await _get_resource(
-            client, api_version, kind
+            client,
+            resource_id,
+            "watch",
         )
 
         watcher = watch.Watch()
