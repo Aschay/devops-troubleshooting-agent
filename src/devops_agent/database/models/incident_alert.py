@@ -23,16 +23,6 @@ class IncidentAlert(Base):
         index=True,
     )
 
-    status: Mapped[str] = mapped_column(
-        String(20),
-        nullable=False,
-    )
-
-    last_event_hash: Mapped[str] = mapped_column(
-        String(64),
-        nullable=False,
-    )
-
     last_received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
