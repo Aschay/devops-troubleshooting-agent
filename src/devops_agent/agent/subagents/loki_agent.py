@@ -45,7 +45,7 @@ async def create_loki_agent():
     tools = await get_loki_tools()
 
     model = ChatNVIDIA(
-        model="nvidia/nemotron-3.5-lightning-30b-a3b2",
+        model="nvidia/nemotron-3.5-lightning-30b-a3b",
         api_key=settings.nvidia_api_key,
         temperature=0,
         max_tokens=4096,
