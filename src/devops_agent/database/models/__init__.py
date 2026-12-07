@@ -1,5 +1,5 @@
+
 from devops_agent.database.models.incident import Incident
-from devops_agent.database.models.alert_event import AlertEvent
 from devops_agent.database.models.incident_alert import IncidentAlert
 from devops_agent.database.models.investigation import (
     Investigation,
@@ -8,7 +8,6 @@ from devops_agent.database.models.investigation import (
 
 __all__ = [
     "Incident",
-    "AlertEvent",
     "IncidentAlert",
     "Investigation",
     "InvestigationIncident",

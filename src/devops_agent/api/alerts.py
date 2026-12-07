@@ -1,3 +1,4 @@
+
 import json
 import logging
 from typing import Any
@@ -227,9 +228,11 @@ async def receive_alertmanager_webhook(
     incident_ids = list(set(incidents_to_investigate.values()))
     thread_id = f"investigation:{uuid4()}"
 
-    claimed_incident_ids = await incident_service.claim_incidents(
-        incident_ids,
-        thread_id,
+    claimed_incident_ids = (
+        await incident_service.claim_and_start_investigation(
+            incident_ids,
+            thread_id,
+        )
     )
 
     if not claimed_incident_ids:
@@ -271,22 +274,6 @@ async def receive_alertmanager_webhook(
             "message": "No eligible firing alerts remained for investigation.",
             "investigations_queued": 0,
         }
-
-    # Persist the investigation and its incident associations before scheduling.
-    try:
-        await incident_service.start_investigation(
-            claimed_incident_ids,
-            thread_id,
-        )
-    except Exception as exc:
-        logger.exception("Failed to create investigation record")
-
-        await incident_service.fail_investigation(
-            claimed_incident_ids,
-            thread_id,
-            error=f"Failed to create investigation record: {exc}",
-        )
-        raise
 
     background_tasks.add_task(
         _investigate_alerts,

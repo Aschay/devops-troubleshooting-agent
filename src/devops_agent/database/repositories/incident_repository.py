@@ -1,18 +1,16 @@
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from devops_agent.database.models import (
-    AlertEvent,
-    Incident,
-    IncidentAlert,
-)
+from devops_agent.database.models import Incident, IncidentAlert
 
 
 class IncidentRepository:
+
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -28,9 +26,6 @@ class IncidentRepository:
     ) -> Incident | None:
         return await self.session.get(Incident, incident_id)
 
-    def add_alert_event(self, event: AlertEvent) -> None:
-        self.session.add(event)
-
     async def create_incident(self) -> Incident:
         incident = Incident(status="open")
         self.session.add(incident)
@@ -41,13 +36,12 @@ class IncidentRepository:
         self,
         fingerprint: str,
         incident_id: UUID,
-        event_hash: str,
+        received_at: datetime,
     ) -> IncidentAlert:
         association = IncidentAlert(
             fingerprint=fingerprint,
             incident_id=incident_id,
-            status="open",
-            last_event_hash=event_hash,
+            last_received_at=received_at,
         )
         self.session.add(association)
         return association
@@ -55,13 +49,9 @@ class IncidentRepository:
     def update_alert_association(
         self,
         association: IncidentAlert,
-        status: str,
-        event_hash: str,
         received_at: datetime,
         incident_id: UUID | None = None,
     ) -> None:
-        association.status = status
-        association.last_event_hash = event_hash
         association.last_received_at = received_at
 
         if incident_id is not None:
@@ -107,3 +97,51 @@ class IncidentRepository:
 
         result = await self.session.execute(statement)
         return list(result.scalars().all())
+
+    async def update_investigation_status(
+        self,
+        incident_ids: list[UUID],
+        thread_id: str,
+        status: str,
+        last_investigated_at: datetime | None = None,
+    ) -> int:
+        if not incident_ids:
+            return 0
+
+        values: dict[str, Any] = {
+            "investigation_status": status,
+        }
+
+        if last_investigated_at is not None:
+            values["last_investigated_at"] = last_investigated_at
+
+        result = await self.session.execute(
+            update(Incident)
+            .where(
+                Incident.id.in_(incident_ids),
+                Incident.investigation_status == "running",
+                Incident.investigation_thread_id == thread_id,
+            )
+            .values(**values)
+        )
+
+        return result.rowcount or 0
+
+    async def fail_stale_incident_investigations(
+        self,
+        thread_ids: list[str],
+    ) -> int:
+        if not thread_ids:
+            return 0
+
+        result = await self.session.execute(
+            update(Incident)
+            .where(
+                Incident.status == "open",
+                Incident.investigation_status == "running",
+                Incident.investigation_thread_id.in_(thread_ids),
+            )
+            .values(investigation_status="failed")
+        )
+
+        return result.rowcount or 0

@@ -6,7 +6,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "REPLACE_WITH_GENERATED_REVISION"
+revision: str = "2fde80d52842"
 down_revision: Union[str, None] = "7498160bd1d0"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
