@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -16,11 +17,10 @@ class IncidentRepository:
     async def get_alert_association(
         self,
         fingerprint: str,
-        starts_at: datetime,
     ) -> IncidentAlert | None:
         return await self.session.get(
             IncidentAlert,
-            (fingerprint, starts_at),
+            fingerprint,
         )
 
     async def get_incident(

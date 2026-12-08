@@ -37,12 +37,11 @@ class IncidentService:
     async def process_alert_events(
         self,
         alerts: list[dict[str, Any]],
-    ) -> dict[tuple[str, datetime], UUID]:
+    ) -> dict[str, UUID]:
         """Persist alert lifecycle changes and return pending incidents."""
 
-        incidents_to_investigate: dict[tuple[str, datetime], UUID] = {}
-
-        parsed_alerts = []
+        incidents_to_investigate: dict[str, UUID] = {}
+        parsed_alerts: dict[str, tuple[str, datetime, dict[str, Any]]] = {}
 
         for alert in alerts:
             fingerprint = alert.get("fingerprint")
@@ -61,18 +60,25 @@ class IncidentService:
                 )
                 continue
 
-            parsed_alerts.append((fingerprint, starts_at, alert))
+            current = parsed_alerts.get(fingerprint)
+
+            # If the same fingerprint appears more than once in this batch,
+            # a resolved event takes precedence over a firing event.
+            if current is None or (
+                current[0] == "firing" and status == "resolved"
+            ):
+                parsed_alerts[fingerprint] = (
+                    status,
+                    starts_at,
+                    alert,
+                )
 
         async with AsyncSessionFactory() as session:
             async with session.begin():
                 repository = IncidentRepository(session)
 
-                for fingerprint, starts_at, alert in sorted(
-                    parsed_alerts,
-                    key=lambda item: (item[0], item[1]),
-                ):
-                    status = alert.get("status")
-                    occurrence_key = (fingerprint, starts_at)
+                for fingerprint in sorted(parsed_alerts):
+                    status, starts_at, alert = parsed_alerts[fingerprint]
 
                     await repository.lock_fingerprint(fingerprint)
 
@@ -80,7 +86,6 @@ class IncidentService:
 
                     association = await repository.get_alert_association(
                         fingerprint,
-                        starts_at,
                     )
 
                     if status == "firing":
@@ -99,7 +104,7 @@ class IncidentService:
                                 and incident.status == "open"
                                 and incident.investigation_status == "pending"
                             ):
-                                incidents_to_investigate[occurrence_key] = (
+                                incidents_to_investigate[fingerprint] = (
                                     incident.id
                                 )
 
@@ -114,7 +119,7 @@ class IncidentService:
                             received_at=received_at,
                         )
 
-                        incidents_to_investigate[occurrence_key] = incident.id
+                        incidents_to_investigate[fingerprint] = incident.id
 
                     else:
                         if association is None:

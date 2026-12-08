@@ -8,10 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel, Field
 
 from devops_agent.agent.coordinator_agent import specialist_execution_context
-from devops_agent.database.services.incident_service import (
-    IncidentService,
-    parse_alert_starts_at,
-)
+from devops_agent.database.services.incident_service import IncidentService
 from devops_agent.integrations.telegram_bot import send_alert_report
 
 
@@ -205,9 +202,9 @@ async def receive_alertmanager_webhook(
     request: Request,
 ):
     logger.warning(
-    "ALERTMANAGER_WEBHOOK_PAYLOAD=%s",
-    json.dumps(webhook.model_dump(by_alias=True), default=str),
-)
+        "ALERTMANAGER_WEBHOOK_PAYLOAD=%s",
+        json.dumps(webhook.model_dump(by_alias=True), default=str),
+    )
 
     alerts = [
         {
@@ -250,9 +247,9 @@ async def receive_alertmanager_webhook(
 
     claimed_ids = set(claimed_incident_ids)
 
-    occurrences_to_investigate = {
-        occurrence
-        for occurrence, incident_id in incidents_to_investigate.items()
+    fingerprints_to_investigate = {
+        fingerprint
+        for fingerprint, incident_id in incidents_to_investigate.items()
         if incident_id in claimed_ids
     }
 
@@ -261,11 +258,7 @@ async def receive_alertmanager_webhook(
         for alert in alerts
         if (
             alert.get("status") == "firing"
-            and (
-                alert.get("fingerprint"),
-                parse_alert_starts_at(alert.get("startsAt")),
-            )
-            in occurrences_to_investigate
+            and alert.get("fingerprint") in fingerprints_to_investigate
         )
     ]
 
