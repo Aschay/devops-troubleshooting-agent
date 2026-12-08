@@ -1,4 +1,5 @@
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -11,74 +12,109 @@ from devops_agent.database.repositories.investigation_repository import (
     InvestigationRepository,
 )
 
+logger = logging.getLogger(__name__)
+
+
+def parse_alert_starts_at(value: Any) -> datetime | None:
+    """Parse an Alertmanager startsAt value and normalize it to UTC."""
+
+    if not isinstance(value, str) or not value:
+        return None
+
+    try:
+        starts_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+    if starts_at.tzinfo is None:
+        return None
+
+    return starts_at.astimezone(timezone.utc)
+
 
 class IncidentService:
 
     async def process_alert_events(
         self,
         alerts: list[dict[str, Any]],
-    ) -> dict[str, UUID]:
+    ) -> dict[tuple[str, datetime], UUID]:
         """Persist alert lifecycle changes and return pending incidents."""
 
-        incidents_to_investigate: dict[str, UUID] = {}
+        incidents_to_investigate: dict[tuple[str, datetime], UUID] = {}
+
+        parsed_alerts = []
+
+        for alert in alerts:
+            fingerprint = alert.get("fingerprint")
+            status = alert.get("status")
+            starts_at = parse_alert_starts_at(alert.get("startsAt"))
+
+            if not fingerprint or status not in {"firing", "resolved"}:
+                continue
+
+            if starts_at is None:
+                logger.warning(
+                    "Skipping alert with missing or invalid startsAt: "
+                    "fingerprint=%s status=%s",
+                    fingerprint,
+                    status,
+                )
+                continue
+
+            parsed_alerts.append((fingerprint, starts_at, alert))
 
         async with AsyncSessionFactory() as session:
             async with session.begin():
                 repository = IncidentRepository(session)
 
-                for alert in sorted(
-                    alerts,
-                    key=lambda item: item.get("fingerprint", ""),
+                for fingerprint, starts_at, alert in sorted(
+                    parsed_alerts,
+                    key=lambda item: (item[0], item[1]),
                 ):
-                    fingerprint = alert.get("fingerprint")
                     status = alert.get("status")
-
-                    if not fingerprint or status not in {"firing", "resolved"}:
-                        continue
+                    occurrence_key = (fingerprint, starts_at)
 
                     await repository.lock_fingerprint(fingerprint)
 
                     received_at = datetime.now(timezone.utc)
 
                     association = await repository.get_alert_association(
-                        fingerprint
+                        fingerprint,
+                        starts_at,
                     )
 
                     if status == "firing":
                         if association is not None:
+                            repository.update_alert_association(
+                                association,
+                                received_at=received_at,
+                            )
+
                             incident = await repository.get_incident(
                                 association.incident_id
                             )
 
-                            if incident is not None and incident.status == "open":
-                                repository.update_alert_association(
-                                    association,
-                                    received_at=received_at,
+                            if (
+                                incident is not None
+                                and incident.status == "open"
+                                and incident.investigation_status == "pending"
+                            ):
+                                incidents_to_investigate[occurrence_key] = (
+                                    incident.id
                                 )
 
-                                if incident.investigation_status == "pending":
-                                    incidents_to_investigate[fingerprint] = (
-                                        incident.id
-                                    )
-
-                                continue
+                            continue
 
                         incident = await repository.create_incident()
 
-                        if association is None:
-                            repository.create_alert_association(
-                                fingerprint=fingerprint,
-                                incident_id=incident.id,
-                                received_at=received_at,
-                            )
-                        else:
-                            repository.update_alert_association(
-                                association,
-                                received_at=received_at,
-                                incident_id=incident.id,
-                            )
+                        repository.create_alert_association(
+                            fingerprint=fingerprint,
+                            starts_at=starts_at,
+                            incident_id=incident.id,
+                            received_at=received_at,
+                        )
 
-                        incidents_to_investigate[fingerprint] = incident.id
+                        incidents_to_investigate[occurrence_key] = incident.id
 
                     else:
                         if association is None:

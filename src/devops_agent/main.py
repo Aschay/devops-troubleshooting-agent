@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
         )
 
         logger.info(
-            "Startup recovery reset %d stale investigations to pending",
+            "Startup recovery marked %d stale incident investigations as failed",
             recovered_count,
         )
 

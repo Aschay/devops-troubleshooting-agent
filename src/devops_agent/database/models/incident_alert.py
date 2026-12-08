@@ -16,6 +16,11 @@ class IncidentAlert(Base):
         primary_key=True,
     )
 
+    starts_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        primary_key=True,
+    )
+
     incident_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("incidents.id"),
