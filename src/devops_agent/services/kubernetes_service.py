@@ -1,198 +1,479 @@
 
+"""Read-only Kubernetes resource operations.
+
+Resource identification uses Kubernetes-native api_version and kind
+rather than requiring the LLM to guess internal resource IDs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+from typing import Any
+
+from kubernetes_asyncio import config
+from kubernetes_asyncio.client import ApiClient, CoreV1Api
 from kubernetes_asyncio.dynamic import DynamicClient
-from kubernetes_asyncio import watch
-from kubernetes_asyncio.dynamic.resource import ResourceList
+from kubernetes_asyncio.dynamic.exceptions import ResourceNotFoundError
 
-from devops_agent.integrations.kubernetes_client import (
-    get_kubernetes_client,
-)
+logger = logging.getLogger(__name__)
 
 
-# Resources excluded from agent access.
-BLOCKED_RESOURCES = {
-    "secrets",
-    "configmaps",
+# Built-in resources that the specialist is allowed to inspect.
+# Secrets and ConfigMaps are deliberately excluded.
+ALLOWED_RESOURCES: set[tuple[str, str]] = {
+    ("v1", "Pod"),
+    ("v1", "Service"),
+    ("v1", "Namespace"),
+    ("v1", "Node"),
+    ("v1", "PersistentVolume"),
+    ("v1", "PersistentVolumeClaim"),
+    ("v1", "Event"),
+    ("v1", "ServiceAccount"),
+    ("apps/v1", "Deployment"),
+    ("apps/v1", "ReplicaSet"),
+    ("apps/v1", "StatefulSet"),
+    ("apps/v1", "DaemonSet"),
+    ("batch/v1", "Job"),
+    ("batch/v1", "CronJob"),
+    ("networking.k8s.io/v1", "Ingress"),
+    ("networking.k8s.io/v1", "NetworkPolicy"),
+    ("autoscaling/v2", "HorizontalPodAutoscaler"),
+    ("policy/v1", "PodDisruptionBudget"),
 }
 
-BLOCKED_KINDS = {
+DENIED_KINDS = {
     "Secret",
     "ConfigMap",
 }
 
+MAX_LIST_LIMIT = 100
+MAX_LOG_LINES = 500
+MAX_WATCH_TIMEOUT = 30
 
-def _is_allowed(resource) -> bool:
+
+def _custom_resource_allowlist() -> set[tuple[str, str]]:
+    """Load explicitly allowed custom resources from configuration."""
+    configured = os.getenv("KUBERNETES_ALLOWED_CUSTOM_RESOURCES", "")
+    resources: set[tuple[str, str]] = set()
+
+    for entry in configured.split(","):
+        entry = entry.strip()
+
+        if not entry or ":" not in entry:
+            continue
+
+        api_version, kind = entry.split(":", maxsplit=1)
+        api_version = api_version.strip()
+        kind = kind.strip()
+
+        if api_version and kind and kind not in DENIED_KINDS:
+            resources.add((api_version, kind))
+
+    return resources
+
+
+def _is_allowed_resource(api_version: str, kind: str) -> bool:
+    if kind in DENIED_KINDS:
+        return False
+
     return (
-        resource.name not in BLOCKED_RESOURCES
-        and resource.kind not in BLOCKED_KINDS
+        (api_version, kind) in ALLOWED_RESOURCES
+        or (api_version, kind) in _custom_resource_allowlist()
     )
 
 
-def _resource_id(resource) -> str:
-    """Build a stable identifier from discovered API metadata."""
-    return f"{resource.group_version}/{resource.name}"
+def _redact_value(value: Any) -> Any:
+    """Recursively redact values under sensitive keys."""
+    sensitive_keys = {
+        "password",
+        "token",
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "secret",
+        "authorization",
+        "private_key",
+        "api_key",
+    }
+
+    if isinstance(value, dict):
+        result = {}
+
+        for key, item in value.items():
+            if str(key).lower() in sensitive_keys:
+                result[key] = "[REDACTED]"
+            else:
+                result[key] = _redact_value(item)
+
+        return result
+
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+
+    return value
 
 
-async def discover_resources() -> list[dict]:
-    """Discover available Kubernetes API resources, including CRDs."""
+def _serialize(resource: Any) -> dict[str, Any]:
+    """Convert Kubernetes objects into JSON-compatible dictionaries."""
+    if hasattr(resource, "to_dict"):
+        result = resource.to_dict()
+    elif isinstance(resource, dict):
+        result = resource
+    else:
+        result = {"value": str(resource)}
 
-    async with get_kubernetes_client() as api_client:
-        client = await DynamicClient(api_client)
-        resources = await client.resources.search()
+    return _redact_value(result)
 
+
+def _safe_error(error: Exception) -> str:
+    """Return an error message without exposing arbitrary credentials."""
+    message = str(error)
+
+    message = re.sub(
+        r"(?i)(token|password|secret|authorization)=\S+",
+        r"\1=[REDACTED]",
+        message,
+    )
+
+    return message[:1000]
+
+
+class KubernetesService:
+    """Read-only Kubernetes API service."""
+
+    def __init__(
+        self,
+        api_client: ApiClient,
+        dynamic_client: DynamicClient,
+    ):
+        self.api_client = api_client
+        self.dynamic_client = dynamic_client
+        self._closed = False
+
+    @classmethod
+    async def create(cls) -> "KubernetesService":
+        """Create and initialize a service using Kubernetes configuration."""
+        context = os.getenv("KUBERNETES_CONTEXT")
+
+        try:
+            await config.load_kube_config(context=context or None)
+        except config.ConfigException:
+            await config.load_incluster_config()
+
+        api_client = ApiClient()
+
+        try:
+            # DynamicClient initialization is asynchronous.
+            # Awaiting it initializes its resource discoverer.
+            dynamic_client = await DynamicClient(api_client)
+
+            return cls(
+                api_client=api_client,
+                dynamic_client=dynamic_client,
+            )
+
+        except Exception:
+            await api_client.close()
+            raise
+
+    async def close(self) -> None:
+        """Close the underlying Kubernetes API client."""
+        if self._closed:
+            return
+
+        self._closed = True
+        await self.api_client.close()
+
+    async def _resolve_resource(
+        self,
+        api_version: str,
+        kind: str,
+    ) -> Any:
+        """Resolve Kubernetes apiVersion and kind to a dynamic resource."""
+        if not _is_allowed_resource(api_version, kind):
+            raise PermissionError(
+                f"Access to Kubernetes resource "
+                f"{api_version}/{kind} is not permitted."
+            )
+
+        try:
+            return await self.dynamic_client.resources.get(
+                api_version=api_version,
+                kind=kind,
+            )
+        except ResourceNotFoundError as exc:
+            raise LookupError(
+                f"Kubernetes resource kind '{kind}' was not found "
+                f"for apiVersion '{api_version}'."
+            ) from exc
+
+    async def discover_resources(self) -> list[dict[str, str]]:
+        """Return the resources permitted by the configured allowlist."""
         discovered = []
 
-        for resource in resources:
-            if isinstance(resource, ResourceList):
-                continue
+        for api_version, kind in sorted(
+            ALLOWED_RESOURCES | _custom_resource_allowlist()
+        ):
+            try:
+                resource = await self.dynamic_client.resources.get(
+                    api_version=api_version,
+                    kind=kind,
+                )
 
-            if not _is_allowed(resource):
-                continue
+                discovered.append(
+                    {
+                        "api_version": api_version,
+                        "kind": kind,
+                        "resource": resource.name,
+                        "namespaced": str(resource.namespaced),
+                    }
+                )
 
-            discovered.append({
-                "resource_id": _resource_id(resource),
-                "name": resource.name,
-                "kind": resource.kind,
-                "api_version": resource.group_version,
-                "namespaced": resource.namespaced,
-                "verbs": resource.verbs,
-            })
+            except Exception as exc:
+                logger.debug(
+                    "Could not discover %s/%s: %s",
+                    api_version,
+                    kind,
+                    _safe_error(exc),
+                )
 
         return discovered
 
+    async def get_resource(
+        self,
+        api_version: str,
+        kind: str,
+        name: str,
+        namespace: str | None = None,
+    ) -> dict[str, Any]:
+        """Retrieve one Kubernetes resource."""
+        if not name.strip():
+            raise ValueError("Resource name must not be empty.")
 
-async def _get_resource(
-    client: DynamicClient,
-    resource_id: str,
-    required_verb: str,
-):
-    """Resolve a resource using its exact discovered identifier."""
+        resource = await self._resolve_resource(api_version, kind)
 
-    resources = await client.resources.search()
+        if resource.namespaced:
+            if not namespace:
+                raise ValueError(
+                    f"Namespace is required for namespaced resource {kind}."
+                )
 
-    matches = [
-        resource
-        for resource in resources
-        if not isinstance(resource, ResourceList)
-        and _resource_id(resource) == resource_id
-    ]
-
-    if not matches:
-        raise LookupError(
-            f"Kubernetes resource '{resource_id}' was not found. "
-            "Call discover_resources() to obtain valid resource IDs."
-        )
-
-    if len(matches) != 1:
-        raise ValueError(
-            f"Resource identifier '{resource_id}' is not unique."
-        )
-
-    resource = matches[0]
-
-    if not _is_allowed(resource):
-        raise PermissionError(
-            f"Access to resource '{resource_id}' is restricted."
-        )
-
-    if required_verb not in resource.verbs:
-        raise PermissionError(
-            f"Operation '{required_verb}' is not supported "
-            f"for resource '{resource_id}'."
-        )
-
-    return resource
-
-
-async def list_resources(
-    resource_id: str,
-    namespace: str | None = None,
-) -> dict:
-    """List instances of a discovered Kubernetes resource."""
-
-    async with get_kubernetes_client() as api_client:
-        client = await DynamicClient(api_client)
-
-        resource = await _get_resource(
-            client,
-            resource_id,
-            "list",
-        )
-
-        if resource.namespaced and namespace:
-            result = await resource.get(namespace=namespace)
-        else:
-            result = await resource.get()
-
-        return result.to_dict()
-
-
-async def get_resource(
-    resource_id: str,
-    name: str,
-    namespace: str | None = None,
-) -> dict:
-    """Retrieve a specific instance of a discovered resource."""
-
-    async with get_kubernetes_client() as api_client:
-        client = await DynamicClient(api_client)
-
-        resource = await _get_resource(
-            client,
-            resource_id,
-            "get",
-        )
-
-        if resource.namespaced and not namespace:
-            raise ValueError(
-                f"Namespace is required for {resource.kind}."
+            result = await resource.get(
+                name=name,
+                namespace=namespace,
             )
+        else:
+            result = await resource.get(name=name)
 
-        result = await resource.get(
-            name=name,
-            namespace=namespace,
-        )
+        return _serialize(result)
 
-        return result.to_dict()
+    async def list_resources(
+        self,
+        api_version: str,
+        kind: str,
+        namespace: str | None = None,
+        label_selector: str | None = None,
+        field_selector: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """List resources with bounded results and optional selectors."""
+        resource = await self._resolve_resource(api_version, kind)
+        limit = max(1, min(limit, MAX_LIST_LIMIT))
 
-
-async def watch_resources(
-    resource_id: str,
-    namespace: str | None = None,
-    timeout_seconds: int = 30,
-) -> list[dict]:
-    """Watch changes to a discovered Kubernetes resource."""
-
-    async with get_kubernetes_client() as api_client:
-        client = await DynamicClient(api_client)
-
-        resource = await _get_resource(
-            client,
-            resource_id,
-            "watch",
-        )
-
-        watcher = watch.Watch()
-        events = []
-
-        kwargs = {
-            "timeout_seconds": timeout_seconds,
-            "serialize": False,
-        }
+        kwargs: dict[str, Any] = {"limit": limit}
 
         if resource.namespaced and namespace:
             kwargs["namespace"] = namespace
 
-        try:
-            async for event in watcher.stream(
-                resource.get,
-                **kwargs,
-            ):
-                events.append({
-                    "type": event["type"],
-                    "object": event["object"],
-                })
-        finally:
-            watcher.stop()
-            await watcher.close()
+        if label_selector:
+            kwargs["label_selector"] = label_selector
 
-        return events
+        if field_selector:
+            kwargs["field_selector"] = field_selector
+
+        result = await resource.get(**kwargs)
+        items = getattr(result, "items", [])
+
+        return {
+            "api_version": api_version,
+            "kind": kind,
+            "count": len(items),
+            "items": [_serialize(item) for item in items],
+        }
+
+    async def get_events(
+        self,
+        namespace: str,
+        involved_object_name: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Retrieve namespace events, optionally filtered by object name."""
+        if not namespace:
+            raise ValueError("Namespace is required.")
+
+        resource = await self._resolve_resource("v1", "Event")
+
+        kwargs: dict[str, Any] = {
+            "namespace": namespace,
+            "limit": max(1, min(limit, MAX_LIST_LIMIT)),
+        }
+
+        if involved_object_name:
+            kwargs["field_selector"] = (
+                f"involvedObject.name={involved_object_name}"
+            )
+
+        result = await resource.get(**kwargs)
+        items = getattr(result, "items", [])
+
+        return {
+            "namespace": namespace,
+            "count": len(items),
+            "events": [_serialize(item) for item in items],
+        }
+
+    async def get_pod_logs(
+        self,
+        namespace: str,
+        pod_name: str,
+        container: str | None = None,
+        tail_lines: int = 100,
+        previous: bool = False,
+    ) -> dict[str, Any]:
+        """Retrieve bounded logs from a pod container."""
+        if not namespace or not pod_name:
+            raise ValueError("Namespace and pod name are required.")
+
+        tail_lines = max(1, min(tail_lines, MAX_LOG_LINES))
+        core_api = CoreV1Api(self.api_client)
+
+        try:
+            logs = await core_api.read_namespaced_pod_log(
+                name=pod_name,
+                namespace=namespace,
+                container=container,
+                tail_lines=tail_lines,
+                previous=previous,
+                timestamps=True,
+            )
+
+            return {
+                "namespace": namespace,
+                "pod": pod_name,
+                "container": container,
+                "previous": previous,
+                "logs": logs,
+            }
+
+        except Exception as exc:
+            logger.warning(
+                "Failed to retrieve logs for pod %s/%s: %s",
+                namespace,
+                pod_name,
+                _safe_error(exc),
+            )
+
+            raise RuntimeError(
+                f"Unable to retrieve logs for pod '{pod_name}': "
+                f"{_safe_error(exc)}"
+            ) from exc
+
+    async def get_resource_relationships(
+        self,
+        api_version: str,
+        kind: str,
+        name: str,
+        namespace: str | None = None,
+    ) -> dict[str, Any]:
+        """Return bounded relationships inferred from resource metadata."""
+        resource = await self.get_resource(
+            api_version=api_version,
+            kind=kind,
+            name=name,
+            namespace=namespace,
+        )
+
+        metadata = resource.get("metadata", {})
+        relationships: list[dict[str, Any]] = []
+
+        for owner in metadata.get("owner_references", []):
+            relationships.append(
+                {
+                    "relationship": "owned_by",
+                    "kind": owner.get("kind"),
+                    "name": owner.get("name"),
+                    "api_version": owner.get("api_version"),
+                }
+            )
+
+        return {
+            "resource": {
+                "api_version": api_version,
+                "kind": kind,
+                "name": name,
+                "namespace": namespace,
+            },
+            "relationships": relationships,
+        }
+
+    async def watch_resources(
+        self,
+        api_version: str,
+        kind: str,
+        namespace: str | None = None,
+        timeout_seconds: int = 15,
+    ) -> dict[str, Any]:
+        """Watch resource changes for a strictly bounded duration."""
+        resource = await self._resolve_resource(api_version, kind)
+
+        timeout_seconds = max(
+            1,
+            min(timeout_seconds, MAX_WATCH_TIMEOUT),
+        )
+
+        if resource.namespaced and not namespace:
+            raise ValueError(
+                f"Namespace is required when watching {kind}."
+            )
+
+        kwargs: dict[str, Any] = {
+            "timeout_seconds": timeout_seconds,
+        }
+
+        if resource.namespaced:
+            kwargs["namespace"] = namespace
+
+        events: list[dict[str, Any]] = []
+
+        async def collect() -> None:
+            async for event in resource.watch(**kwargs):
+                events.append(
+                    {
+                        "type": getattr(event, "type", None),
+                        "object": _serialize(
+                            getattr(event, "object", event)
+                        ),
+                    }
+                )
+
+                if len(events) >= MAX_LIST_LIMIT:
+                    break
+
+        try:
+            await asyncio.wait_for(
+                collect(),
+                timeout=timeout_seconds + 2,
+            )
+        except asyncio.TimeoutError:
+            pass
+
+        return {
+            "api_version": api_version,
+            "kind": kind,
+            "namespace": namespace,
+            "events": events,
+            "count": len(events),
+        }

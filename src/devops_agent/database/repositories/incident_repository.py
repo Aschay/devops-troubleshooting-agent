@@ -142,7 +142,7 @@ class IncidentRepository:
         result = await self.session.execute(
             update(Incident)
             .where(
-                Incident.status == "open",
+                #Incident.status == "open",
                 Incident.investigation_status == "running",
                 Incident.investigation_thread_id.in_(thread_ids),
             )

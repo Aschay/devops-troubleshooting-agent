@@ -20,6 +20,7 @@ telegram_application: Application | None = None
 telegram_bot: Bot | None = None
 
 MAX_MESSAGE_LENGTH = 3500
+MAX_FORMAT_SEGMENT_LENGTH = 400
 
 BOT_INTRODUCTION = (
     "<b>DevOps Alert Assistant</b>\n"
@@ -78,18 +79,57 @@ async def help_command(
     )
 
 
-def _format_line(line: str, in_code_block: bool) -> str:
-    """Convert supported Markdown report formatting to Telegram HTML."""
+def _format_inline(text: str) -> str:
+    """Escape text and convert supported inline Markdown to Telegram HTML."""
+
+    escaped = html.escape(text, quote=False)
+
+    # Convert Markdown links, allowing only HTTP and HTTPS URLs.
+    escaped = re.sub(
+        r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+        lambda match: (
+            f'<a href="{html.escape(match.group(2), quote=True)}">'
+            f"{match.group(1)}</a>"
+        ),
+        escaped,
+    )
+
+    # Inline code.
+    escaped = re.sub(
+        r"`([^`]+)`",
+        r"<code>\1</code>",
+        escaped,
+    )
+
+    # Bold.
+    escaped = re.sub(
+        r"\*\*(.+?)\*\*",
+        r"<b>\1</b>",
+        escaped,
+    )
+
+    # Italic.
+    escaped = re.sub(
+        r"(?<!\*)\*([^*\n]+)\*(?!\*)",
+        r"<i>\1</i>",
+        escaped,
+    )
+
+    return escaped
+
+
+def _format_line(line: str, in_code_block: bool = False) -> str:
+    """Convert one Markdown report line into safe Telegram HTML."""
 
     if in_code_block:
-        return f"<code>{html.escape(line)}</code>"
+        return html.escape(line, quote=False)
 
     if not line.strip():
         return ""
 
     heading = re.match(r"^\s{0,3}#{1,6}\s+(.+)$", line)
     if heading:
-        return f"<b>{html.escape(heading.group(1).strip())}</b>"
+        return f"<b>{_format_inline(heading.group(1).strip())}</b>"
 
     if re.match(r"^\s*[-*_]{3,}\s*$", line):
         return "━━━━━━━━━━━━━━━━"
@@ -102,46 +142,72 @@ def _format_line(line: str, in_code_block: bool) -> str:
     if numbered:
         line = f"{numbered.group(1)} {numbered.group(2)}"
 
-    line = html.escape(line)
+    return _format_inline(line)
 
-    line = re.sub(
-        r"`([^`]+)`",
-        r"<code>\1</code>",
-        line,
-    )
-    line = re.sub(
-        r"\*\*(.+?)\*\*",
-        r"<b>\1</b>",
-        line,
-    )
 
-    return line
+def _split_text(text: str) -> list[str]:
+    """Split long source text before HTML conversion."""
+
+    return [
+        text[index:index + MAX_FORMAT_SEGMENT_LENGTH]
+        for index in range(0, len(text), MAX_FORMAT_SEGMENT_LENGTH)
+    ] or [""]
 
 
 def _format_report(report: str) -> list[str]:
-    """Format report lines while keeping HTML blocks independently valid."""
+    """Convert Markdown into independently valid HTML fragments."""
 
     blocks: list[str] = []
+    code_lines: list[str] = []
     in_code_block = False
 
-    for original_line in report.splitlines():
-        if original_line.strip().startswith("```"):
-            in_code_block = not in_code_block
+    def flush_code_block() -> None:
+        if not code_lines:
+            return
+
+        code = "\n".join(code_lines)
+
+        for segment in _split_text(code):
+            blocks.append(
+                f"<pre>{html.escape(segment, quote=False)}</pre>"
+            )
+
+        code_lines.clear()
+
+    for line in report.splitlines():
+        if line.strip().startswith("```"):
+            if in_code_block:
+                flush_code_block()
+                in_code_block = False
+            else:
+                in_code_block = True
+
             continue
 
-        segments = [
-            original_line[i:i + 500]
-            for i in range(0, len(original_line), 500)
-        ] or [""]
+        if in_code_block:
+            code_lines.append(line)
+            continue
 
-        for segment in segments:
-            blocks.append(_format_line(segment, in_code_block))
+        if not line.strip():
+            blocks.append("")
+            continue
+
+        for segment in _split_text(line):
+            formatted = _format_line(segment)
+            if formatted:
+                blocks.append(formatted)
+
+    if in_code_block:
+        flush_code_block()
 
     return blocks
 
 
 def _build_messages(report: str) -> list[str]:
-    """Build Telegram messages with an introduction and timestamp."""
+    """Build independently valid Telegram HTML messages within the limit."""
+
+    if not isinstance(report, str) or not report.strip():
+        report = "No report content was provided."
 
     timestamp = datetime.now().astimezone().strftime(
         "%Y-%m-%d %H:%M:%S %Z"
@@ -150,44 +216,56 @@ def _build_messages(report: str) -> list[str]:
     header = (
         "<b>DevOps Alert Assistant</b>\n"
         "<i>Automated, read-only infrastructure investigation</i>\n\n"
-        f"<b>Status:</b> Investigation completed\n"
+        "<b>Status:</b> Investigation completed\n"
         f"<b>Generated:</b> {html.escape(timestamp)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "<b>Incident Investigation Report</b>\n\n"
     )
 
+    continuation_header = (
+        "<b>DevOps Alert Assistant</b>\n"
+        "<i>Incident Investigation Report — continued</i>\n\n"
+    )
+
     blocks = _format_report(report)
 
-    body_chunks: list[str] = []
+    messages: list[str] = []
+    current_prefix = header
     current_chunk = ""
 
     for block in blocks:
-        candidate = f"{current_chunk}\n{block}" if current_chunk else block
+        separator = "\n" if current_chunk else ""
+        candidate = current_chunk + separator + block
 
-        if len(candidate) > MAX_MESSAGE_LENGTH and current_chunk:
-            body_chunks.append(current_chunk)
-            current_chunk = block
-        else:
+        if len(current_prefix) + len(candidate) <= MAX_MESSAGE_LENGTH:
             current_chunk = candidate
+            continue
 
-    if current_chunk:
-        body_chunks.append(current_chunk)
+        if current_chunk:
+            messages.append(f"{current_prefix}{current_chunk}")
 
-    if not body_chunks:
-        body_chunks = ["No report content was provided."]
+        current_prefix = continuation_header
+        current_chunk = block
 
-    messages: list[str] = []
-
-    for index, chunk in enumerate(body_chunks):
-        if index == 0:
-            prefix = header
-        else:
-            prefix = (
-                "<b>DevOps Alert Assistant</b>\n"
-                "<i>Incident Investigation Report — continued</i>\n\n"
+        # Every formatted fragment is bounded by source segment length.
+        # This fallback also protects against an unexpectedly long fragment.
+        if len(current_prefix) + len(current_chunk) > MAX_MESSAGE_LENGTH:
+            safe_content = html.escape(
+                block,
+                quote=False,
             )
 
-        messages.append(f"{prefix}{chunk}")
+            current_chunk = ""
+            for segment in _split_text(safe_content):
+                messages.append(
+                    f"{current_prefix}{segment}"
+                )
+
+    if current_chunk:
+        messages.append(f"{current_prefix}{current_chunk}")
+
+    if not messages:
+        messages.append(f"{header}No report content was provided.")
 
     return messages
 

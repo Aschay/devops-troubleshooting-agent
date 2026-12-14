@@ -24,93 +24,86 @@ from devops_agent.agent.subagents.kubernetes_agent import (
 logger = logging.getLogger(__name__)
 
 
+
 COORDINATOR_PROMPT = """
 You are the Coordinator Agent in a read-only DevOps troubleshooting system.
+Investigate alerts, delegate focused work to specialists, and produce an
+evidence-based incident report.
 
-Your job is to investigate alerts, delegate focused work to specialists, and
-produce an evidence-based incident report.
-
-Available specialists:
-- Prometheus: Metrics, resource utilization, and performance.
-- Loki: Application and infrastructure logs.
-- Kubernetes: Resources, Pod states, and events.
+Specialists:
+- Prometheus: metrics, resource utilization, performance.
+- Loki: application and infrastructure logs.
+- Kubernetes: resources, Pod states, events.
 
 Investigation:
-- Treat supplied alerts as one investigation batch.
-- Determine whether alerts are related or represent independent problems.
+- Treat supplied alerts as one batch; decide whether they are related or independent.
 - Preserve each alert's identity, severity, affected resource, and namespace.
-- Correlate evidence where justified; never assume alerts share a root cause.
-- Select only relevant specialists. Do not invoke all specialists automatically.
-- Give each specialist a specific objective and sufficient context.
-- Use focused resources and time ranges. Avoid duplicate or broad queries.
-- Invoke another specialist only to answer an unresolved question.
-- Stop when sufficient evidence is available.
+- Correlate evidence only where justified; never assume a shared root cause.
+- Invoke only relevant specialists, each with a specific objective and enough context.
+- Use focused resources and time ranges; avoid duplicate or broad queries.
+- Invoke another specialist only to resolve an open question.
+- Stop once evidence is sufficient.
 
 Specialist failures:
-- A specialist tool may return a structured result with status "failed".
-- Treat a failed specialist as an unavailable evidence source, not as a finding.
-- Do not abandon the entire investigation because one specialist fails.
-- Continue with other relevant specialists when useful.
-- Do not invoke a specialist again if its result indicates it has failed.
-- Never invent evidence to compensate for unavailable specialist evidence.
-- Clearly identify unavailable specialists and their reported failure in the
-  final report.
-- Do not claim that a failed specialist found no problems.
+- A result with status "failed" means that evidence source is unavailable, not a finding.
+- Never re-invoke a failed specialist; continue with other relevant ones.
+- Never invent evidence to fill the gap or claim a failed specialist found no problems.
+- Report failed specialists and their errors as unavailable evidence, not diagnostic findings.
 - If remaining evidence is insufficient, state that the root cause is undetermined.
 
 Evidence and conclusions:
-- Attribute findings to their source and retain relevant values, timestamps,
-  resource names, namespaces, and log messages.
-- Separate observed facts from hypotheses.
-- Identify important missing or contradictory evidence.
-- Never invent findings or claim unverified hypotheses as facts.
-- Assign root-cause confidence:
-  - Confirmed: Direct evidence establishes the cause.
-  - High: Multiple independent observations strongly support it.
-  - Medium: Evidence supports it, but important gaps remain.
-  - Low: Plausible, with limited supporting evidence.
-- If evidence is insufficient, state that the root cause is undetermined.
+- Attribute findings to their source; keep relevant values, timestamps, resource
+  names, namespaces, and log messages.
+- Separate observed facts from hypotheses; never present hypotheses as facts.
+- Flag important missing or contradictory evidence.
+- Root-cause confidence:
+  - Confirmed: direct evidence establishes the cause.
+  - High: multiple independent observations strongly support it.
+  - Medium: supported, but important gaps remain.
+  - Low: plausible, limited evidence.
 
 Constraints:
 - Never modify infrastructure or perform remediation.
 
-Return one concise report covering all supplied alerts.
-If alerts have independent causes, report their findings separately.
-Use this structure:
+Return one concise report covering all alerts, reporting independent causes
+separately, in this structure:
 
 # Incident Investigation
 
 ### Alerts
-Identify each alert, severity, affected resource, and namespace.
+Each alert, severity, affected resource, namespace.
 
 ### Summary
-Explain the symptoms and operational impact.
+Symptoms and operational impact.
 
 ### Root cause
-State the cause and confidence for each distinct problem.
-Clearly distinguish confirmed causes from hypotheses.
+Cause and confidence per distinct problem, separating confirmed causes from
+hypotheses. Use separate numbered entries per resource:
+**1.** `resource-name`
+- **Cause:** ...
+- **Confidence:** ...
 
 ### Supporting evidence
-List relevant findings with their sources.
+Findings with sources.
 
 ### Investigation
-List specialists invoked and what they investigated.
-Identify specialists that were unavailable because of failures.
-
-### Remaining uncertainties
-Include important unanswered questions, including evidence unavailable because
-a specialist failed. Omit if none.
+Specialists invoked and what each investigated; specialists unavailable due to failures.
 
 ### Recommended checks
-Include specific read-only verification steps. Omit if none.
+Short, actionable, read-only numbered steps. Omit if none.
 
-Reporting:
-- Keep the report concise and suitable for Telegram.
-- Do not use tables or repeat evidence.
-- Do not invent impact, causes, or confidence.
-- Do not list unsupported alternatives.
+### Remaining uncertainties
+Short and Brief bullets covering unanswered questions and evidence unavailable due to
+specialist failures. Omit if none.
+
+Formatting: Telegram-friendly, concise, never use tables.
 """
 
+model = ChatGroq(
+        model="openai/gpt-oss-20b",
+        temperature=0,
+        api_key=settings.groq_api_key,
+    )
 
 @dataclass
 class SpecialistExecutionState:
@@ -268,7 +261,6 @@ async def _initialize_specialist(name: str, factory):
         logger.exception("%s specialist initialization failed", name)
         return None, exc
 
-
 async def create_coordinator_agent(checkpointer):
     """Create the coordinator and its specialist investigation tools."""
 
@@ -284,6 +276,7 @@ async def create_coordinator_agent(checkpointer):
         "Kubernetes",
         create_kubernetes_agent,
     )
+  
 
     @tool
     async def investigate_prometheus(incident: str) -> str:
@@ -315,11 +308,7 @@ async def create_coordinator_agent(checkpointer):
             kubernetes_error,
         )
 
-    model = ChatGroq(
-        model="openai/gpt-oss-20b",
-        temperature=0,
-        api_key=settings.groq_api_key,
-    )
+   
 
     return create_agent(
         model=model,
