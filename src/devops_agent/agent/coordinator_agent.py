@@ -7,8 +7,7 @@ from typing import Any, Iterator
 
 from langchain.agents import create_agent
 from langchain.tools import tool
-from langchain_groq import ChatGroq
-
+from devops_agent.core.llm import get_llm
 from devops_agent.agent.tools.tool_result_security import (
     SecretsRedactionMiddleware,
 )
@@ -107,11 +106,6 @@ specialist failures. Omit if none.
 Formatting: Telegram-friendly, concise, never use tables.
 """
 
-model = ChatGroq(
-        model="openai/gpt-oss-20b",
-        temperature=0,
-        api_key=settings.groq_api_key,
-    )
 
 @dataclass
 class SpecialistExecutionState:
@@ -319,7 +313,7 @@ async def create_coordinator_agent(checkpointer):
    
 
     return create_agent(
-        model=model,
+        model=get_llm("coordinator"),
         tools=[
             investigate_prometheus,
             investigate_loki,

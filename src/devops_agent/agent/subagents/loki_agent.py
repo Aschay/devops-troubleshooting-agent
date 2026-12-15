@@ -1,8 +1,7 @@
 
 from langchain.agents import create_agent
-from langchain_nvidia_ai_endpoints import ChatNVIDIA
-
 from devops_agent.core.config import settings
+from devops_agent.core.llm import get_llm
 from devops_agent.integrations.grafana_mcp_client import get_loki_tools
 from devops_agent.agent.tools.tool_result_security import (
     SecretsRedactionMiddleware,
@@ -53,17 +52,9 @@ async def create_loki_agent():
 
     tools = await get_loki_tools()
 
-    model = ChatNVIDIA(
-        model="nvidia/nemotron-3.5-lightning-30b-a3b",
-        api_key=settings.nvidia_api_key,
-        temperature=0,
-        max_tokens=4096,
-        reasoning_budget=2048,
-        chat_template_kwargs={"enable_thinking": True},
-    )
 
     return create_agent(
-        model=model,
+        model=get_llm("loki"),
         tools=tools,
         system_prompt=LOKI_AGENT_PROMPT,
         name="loki_agent",

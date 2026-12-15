@@ -7,7 +7,7 @@ from typing import Any
 
 from langchain.tools import tool
 
-from devops_agent.services.kubernetes_service import KubernetesService
+from devops_agent.services.kubernetes_service import KubernetesService, _safe_error
 
 
 async def _get_service() -> KubernetesService:
@@ -33,7 +33,7 @@ async def discover_resources() -> dict[str, Any]:
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
@@ -71,7 +71,7 @@ async def get_resource(
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
@@ -116,7 +116,7 @@ async def list_resources(
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
@@ -148,7 +148,7 @@ async def get_events(
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
@@ -189,7 +189,7 @@ async def get_pod_logs(
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
@@ -223,7 +223,7 @@ async def get_resource_relationships(
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
@@ -258,22 +258,11 @@ async def watch_resources(
     except Exception as exc:
         return {
             "success": False,
-            "error": str(exc),
+            "error": _safe_error(exc),
         }
     finally:
         await service.close()
 
-
-KUBERNETES_TOOLS = [
-    discover_resources,
-    get_resource,
-    list_resources,
-    get_events,
-    get_pod_logs,
-    get_resource_relationships,
-    # Keep watch_resources out of the default agent toolset.
-    # It can be enabled explicitly if short-lived observation is needed.
-]
 kubernetes_tools = [
       discover_resources,
         get_resource,

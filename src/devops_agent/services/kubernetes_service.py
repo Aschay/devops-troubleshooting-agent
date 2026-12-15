@@ -8,6 +8,7 @@ rather than requiring the LLM to guess internal resource IDs.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -52,6 +53,7 @@ DENIED_KINDS = {
 MAX_LIST_LIMIT = 100
 MAX_LOG_LINES = 500
 MAX_WATCH_TIMEOUT = 30
+MAX_RESOURCE_OUTPUT_CHARS = 50_000
 
 
 def _custom_resource_allowlist() -> set[tuple[str, str]]:
@@ -117,15 +119,150 @@ def _redact_value(value: Any) -> Any:
 
 
 def _serialize(resource: Any) -> dict[str, Any]:
-    """Convert Kubernetes objects into JSON-compatible dictionaries."""
+    """Convert Kubernetes objects into compact JSON-compatible dictionaries."""
     if hasattr(resource, "to_dict"):
         result = resource.to_dict()
     elif isinstance(resource, dict):
-        result = resource
+        result = resource.copy()
     else:
         result = {"value": str(resource)}
 
+    metadata = result.get("metadata", {})
+
+    if isinstance(metadata, dict):
+        metadata.pop("managed_fields", None)
+
+        annotations = metadata.get("annotations")
+        if isinstance(annotations, dict):
+            annotations.pop(
+                "kubectl.kubernetes.io/last-applied-configuration",
+                None,
+            )
+
     return _redact_value(result)
+
+
+def _serialized_size(data: dict[str, Any]) -> int:
+    """Return the serialized character count used by the output limit."""
+    return len(json.dumps(data, default=str, separators=(",", ":")))
+
+
+def _bounded_resource_output(data: dict[str, Any]) -> dict[str, Any]:
+    """Bound one resource while retaining its identity and useful metadata."""
+    if _serialized_size(data) <= MAX_RESOURCE_OUTPUT_CHARS:
+        return data
+
+    metadata = data.get("metadata", {})
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    compact_metadata = {
+        key: metadata[key]
+        for key in (
+            "name",
+            "namespace",
+            "uid",
+            "creation_timestamp",
+            "resource_version",
+            "labels",
+            "owner_references",
+        )
+        if key in metadata
+    }
+
+    result: dict[str, Any] = {
+        "api_version": data.get("api_version"),
+        "kind": data.get("kind"),
+        "metadata": compact_metadata,
+        "truncated": True,
+        "truncation_reason": (
+            f"Resource output exceeded {MAX_RESOURCE_OUTPUT_CHARS} characters; "
+            "spec and other large fields were omitted."
+        ),
+    }
+
+    status = data.get("status")
+    if isinstance(status, dict) and "conditions" in status:
+        result["status"] = {"conditions": status["conditions"]}
+
+    if _serialized_size(result) <= MAX_RESOURCE_OUTPUT_CHARS:
+        return result
+
+    minimal_metadata = {
+        key: metadata[key]
+        for key in (
+            "name",
+            "namespace",
+            "uid",
+            "creation_timestamp",
+            "resource_version",
+        )
+        if key in metadata
+    }
+
+    return {
+        "api_version": data.get("api_version"),
+        "kind": data.get("kind"),
+        "metadata": minimal_metadata,
+        "truncated": True,
+        "truncation_reason": (
+            f"Resource output exceeded {MAX_RESOURCE_OUTPUT_CHARS} characters; "
+            "only resource identity was retained."
+        ),
+    }
+
+
+def _bounded_list_output(
+    api_version: str,
+    kind: str,
+    items: list[Any],
+) -> dict[str, Any]:
+    """Bound the aggregate serialized output of a resource list."""
+    serialized_items = [
+        _bounded_resource_output(_serialize(item))
+        for item in items
+    ]
+
+    result: dict[str, Any] = {
+        "api_version": api_version,
+        "kind": kind,
+        "count": len(items),
+        "items": [],
+        "truncated": False,
+        "omitted_items": 0,
+    }
+
+    for index, item in enumerate(serialized_items):
+        candidate = {
+            **result,
+            "items": [*result["items"], item],
+        }
+
+        if _serialized_size(candidate) > MAX_RESOURCE_OUTPUT_CHARS:
+            result["truncated"] = True
+            result["omitted_items"] = len(serialized_items) - index
+            break
+
+        result["items"].append(item)
+
+        if item.get("truncated"):
+            result["truncated"] = True
+
+    if result["omitted_items"]:
+        result["truncation_reason"] = (
+            "Some resources were omitted because the list output exceeded "
+            f"{MAX_RESOURCE_OUTPUT_CHARS} characters."
+        )
+
+    if _serialized_size(result) > MAX_RESOURCE_OUTPUT_CHARS:
+        result["items"] = []
+        result["truncated"] = True
+        result["omitted_items"] = len(serialized_items)
+        result["truncation_reason"] = (
+            f"List output exceeded {MAX_RESOURCE_OUTPUT_CHARS} characters."
+        )
+
+    return result
 
 
 def _safe_error(error: Exception) -> str:
@@ -166,8 +303,6 @@ class KubernetesService:
         api_client = ApiClient()
 
         try:
-            # DynamicClient initialization is asynchronous.
-            # Awaiting it initializes its resource discoverer.
             dynamic_client = await DynamicClient(api_client)
 
             return cls(
@@ -249,7 +384,7 @@ class KubernetesService:
         name: str,
         namespace: str | None = None,
     ) -> dict[str, Any]:
-        """Retrieve one Kubernetes resource."""
+        """Retrieve one Kubernetes resource with bounded output."""
         if not name.strip():
             raise ValueError("Resource name must not be empty.")
 
@@ -268,7 +403,7 @@ class KubernetesService:
         else:
             result = await resource.get(name=name)
 
-        return _serialize(result)
+        return _bounded_resource_output(_serialize(result))
 
     async def list_resources(
         self,
@@ -279,7 +414,7 @@ class KubernetesService:
         field_selector: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """List resources with bounded results and optional selectors."""
+        """List resources with bounded item count and serialized output."""
         resource = await self._resolve_resource(api_version, kind)
         limit = max(1, min(limit, MAX_LIST_LIMIT))
 
@@ -297,12 +432,7 @@ class KubernetesService:
         result = await resource.get(**kwargs)
         items = getattr(result, "items", [])
 
-        return {
-            "api_version": api_version,
-            "kind": kind,
-            "count": len(items),
-            "items": [_serialize(item) for item in items],
-        }
+        return _bounded_list_output(api_version, kind, items)
 
     async def get_events(
         self,

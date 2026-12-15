@@ -19,12 +19,22 @@ class Settings(BaseSettings):
     cohere_api_key: str | None = None
     openrouter_api_key: str | None = None
     nvidia_api_key: str | None = None
+    #remote LLM models used
+    coordinator_model: str = "openai/gpt-oss-20b"
+    prometheus_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    loki_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    kubernetes_model: str = "command-a-03-2025"
+    # LLM providers per agent
+    coordinator_provider: str = "groq"
+    prometheus_provider: str = "nvidia"
+    loki_provider: str = "nvidia"
+    kubernetes_provider: str = "cohere"
 
     # Local LLM
     ollama_model: str = "qwen3:4b"
     ollama_timeout: int = 300
     ollama_host: str = "http://localhost:31434"
-
+    
     # Observability
     langsmith_api_key: str | None = None
     langsmith_tracing: bool = False
@@ -51,6 +61,7 @@ class Settings(BaseSettings):
     
     # Alertmanager webhook
     alertmanager_webhook_token: str
+    
     
 settings = Settings()
 

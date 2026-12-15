@@ -1,10 +1,7 @@
 
 from langchain.agents import create_agent
-#from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_cohere import ChatCohere
-
-from devops_agent.core.config import settings
 from devops_agent.agent.tools.kubernetes_tools import kubernetes_tools
+from devops_agent.core.llm import get_llm
 from devops_agent.agent.tools.tool_result_security import (
     SecretsRedactionMiddleware,
 )
@@ -84,14 +81,10 @@ async def create_kubernetes_agent():
     #     temperature=0,
     # )
 
-    model = ChatCohere(
-        model="command-a-03-2025",
-        cohere_api_key=settings.cohere_api_key,
-        temperature=0,
-    )
+  
 
     return create_agent(
-        model=model,
+        model = get_llm("kubernetes")
         tools=kubernetes_tools,
         system_prompt=KUBERNETES_AGENT_PROMPT,
         name="kubernetes_agent",
