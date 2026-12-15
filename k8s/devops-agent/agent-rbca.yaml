@@ -1,8 +1,8 @@
+
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
   name: devops-agent-readonly
-  namespace: monitoring
 rules:
   # Read Kubernetes core resources.
   - apiGroups: [""]
@@ -13,6 +13,10 @@ rules:
       - services
       - endpoints
       - persistentvolumeclaims
+      - namespaces
+      - nodes
+      - persistentvolumes
+      - serviceaccounts
     verbs:
       - get
       - list
@@ -40,17 +44,44 @@ rules:
       - list
       - watch
 
+  # Read networking resources.
+  - apiGroups: ["networking.k8s.io"]
+    resources:
+      - ingresses
+      - networkpolicies
+    verbs:
+      - get
+      - list
+      - watch
+
+  # Read autoscaling resources.
+  - apiGroups: ["autoscaling"]
+    resources:
+      - horizontalpodautoscalers
+    verbs:
+      - get
+      - list
+      - watch
+
+  # Read pod disruption budgets.
+  - apiGroups: ["policy"]
+    resources:
+      - poddisruptionbudgets
+    verbs:
+      - get
+      - list
+      - watch
+
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+kind: ClusterRoleBinding
 metadata:
   name: devops-agent-readonly
-  namespace: monitoring
 subjects:
   - kind: ServiceAccount
     name: devops-agent
     namespace: monitoring
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
+  kind: ClusterRole
   name: devops-agent-readonly

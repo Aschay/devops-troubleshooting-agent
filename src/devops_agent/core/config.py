@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     #grafana config datasources
     prometheus_datasource_uid: str
     loki_datasource_uid: str
+    
+    # Alertmanager webhook
+    alertmanager_webhook_token: str
+    
 settings = Settings()
 
 ## langsmith tracing 
@@ -57,5 +61,6 @@ if settings.langsmith_api_key:
     os.environ["LANGSMITH_API_KEY"] = settings.langsmith_api_key
 if settings.langsmith_endpoint:
     os.environ["LANGSMITH_ENDPOINT"] = settings.langsmith_endpoint
+    
     
     

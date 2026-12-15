@@ -21,7 +21,7 @@ spec:
       app.kubernetes.io/name: alertmanager
       app.kubernetes.io/part-of: kube-prometheus
       app.kubernetes.io/version: 0.34.1
-  replicas: 3 #1 changed to one for my local cluser
+  replicas: 1 #prev 3
   resources:
     limits:
       cpu: 100m
@@ -29,7 +29,8 @@ spec:
     requests:
       cpu: 4m
       memory: 100Mi
-  secrets: []
+  secrets:  #prev empty
+    - devops-agent-webhook
   securityContext:
     fsGroup: 2000
     runAsNonRoot: true

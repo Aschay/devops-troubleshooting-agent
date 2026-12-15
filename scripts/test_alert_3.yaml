@@ -2,12 +2,12 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: image-pull-test3
+  name: image-pull-test33
   namespace: agent-test
   labels:
-    app: image-pull-test3
+    app: image-pull-test33
 spec:
   containers:
     - name: test
-      image: nginx:does-not-exist-agent-test3
+      image: nginx:does-not-exist-agent-test33
       imagePullPolicy: Always
