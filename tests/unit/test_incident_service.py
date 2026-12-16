@@ -1,0 +1,303 @@
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+
+from devops_agent.database.services import incident_service as service_module
+from devops_agent.database.services.incident_service import (
+    IncidentService,
+    parse_alert_starts_at,
+)
+
+
+class AsyncContextManager:
+    def __init__(self, value):
+        self.value = value
+
+    async def __aenter__(self):
+        return self.value
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        return False
+
+
+@pytest.fixture
+def service():
+    return IncidentService()
+
+
+@pytest.fixture
+def mock_database(monkeypatch):
+    session = MagicMock()
+    session.begin.return_value = AsyncContextManager(None)
+
+    monkeypatch.setattr(
+        service_module,
+        "AsyncSessionFactory",
+        lambda: AsyncContextManager(session),
+    )
+
+    return session
+
+
+@pytest.fixture
+def mock_repository(monkeypatch):
+    repository = MagicMock()
+
+    repository.lock_fingerprint = AsyncMock()
+    repository.get_alert_association = AsyncMock()
+    repository.get_incident = AsyncMock()
+    repository.create_incident = AsyncMock()
+    repository.create_alert_association = MagicMock()
+    repository.update_alert_association = MagicMock()
+    repository.update_incident_status = MagicMock()
+
+    monkeypatch.setattr(
+        service_module,
+        "IncidentRepository",
+        lambda session: repository,
+    )
+
+    return repository
+
+
+# ------------------------------------------------------------------
+# Timestamp parsing
+# ------------------------------------------------------------------
+
+
+def test_parse_valid_timestamp():
+    result = parse_alert_starts_at("2026-12-16T10:00:00Z")
+
+    assert result == datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+
+
+def test_parse_timestamp_with_offset():
+    result = parse_alert_starts_at("2026-12-16T11:00:00+01:00")
+
+    assert result == datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "invalid-timestamp",
+        "2026-12-16T10:00:00",
+        123,
+    ],
+)
+def test_parse_invalid_timestamp_returns_none(value):
+    assert parse_alert_starts_at(value) is None
+
+
+# ------------------------------------------------------------------
+# Alert lifecycle
+# ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_new_firing_alert_creates_incident(
+    service,
+    mock_database,
+    mock_repository,
+):
+    incident_id = uuid4()
+    fingerprint = "test-fingerprint"
+
+    mock_repository.get_alert_association.return_value = None
+    mock_repository.create_incident.return_value = SimpleNamespace(
+        id=incident_id
+    )
+
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        }
+    ]
+
+    result = await service.process_alert_events(alerts)
+
+    assert result == {fingerprint: incident_id}
+
+    mock_repository.lock_fingerprint.assert_awaited_once_with(fingerprint)
+    mock_repository.create_incident.assert_awaited_once()
+    mock_repository.create_alert_association.assert_called_once()
+
+    association_kwargs = (
+        mock_repository.create_alert_association.call_args.kwargs
+    )
+
+    assert association_kwargs["fingerprint"] == fingerprint
+    assert association_kwargs["incident_id"] == incident_id
+    assert association_kwargs["starts_at"] == datetime(
+        2026, 12, 16, 10, 0, tzinfo=timezone.utc
+    )
+
+
+@pytest.mark.asyncio
+async def test_existing_firing_alert_reuses_pending_incident(
+    service,
+    mock_database,
+    mock_repository,
+):
+    incident_id = uuid4()
+    fingerprint = "existing-fingerprint"
+
+    association = SimpleNamespace(incident_id=incident_id)
+    incident = SimpleNamespace(
+        id=incident_id,
+        status="open",
+        investigation_status="pending",
+    )
+
+    mock_repository.get_alert_association.return_value = association
+    mock_repository.get_incident.return_value = incident
+
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        }
+    ]
+
+    result = await service.process_alert_events(alerts)
+
+    assert result == {fingerprint: incident_id}
+
+    mock_repository.create_incident.assert_not_awaited()
+    mock_repository.update_alert_association.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_existing_completed_incident_is_not_reinvestigated(
+    service,
+    mock_database,
+    mock_repository,
+):
+    incident_id = uuid4()
+    fingerprint = "completed-fingerprint"
+
+    association = SimpleNamespace(incident_id=incident_id)
+    incident = SimpleNamespace(
+        id=incident_id,
+        status="open",
+        investigation_status="completed",
+    )
+
+    mock_repository.get_alert_association.return_value = association
+    mock_repository.get_incident.return_value = incident
+
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        }
+    ]
+
+    result = await service.process_alert_events(alerts)
+
+    assert result == {}
+
+    mock_repository.create_incident.assert_not_awaited()
+    mock_repository.update_alert_association.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_resolved_alert_marks_incident_resolved(
+    service,
+    mock_database,
+    mock_repository,
+):
+    incident_id = uuid4()
+    fingerprint = "resolved-fingerprint"
+
+    association = SimpleNamespace(incident_id=incident_id)
+    incident = SimpleNamespace(
+        id=incident_id,
+        status="open",
+        investigation_status="completed",
+    )
+
+    mock_repository.get_alert_association.return_value = association
+    mock_repository.get_incident.return_value = incident
+
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "resolved",
+            "startsAt": "2026-12-16T10:00:00Z",
+        }
+    ]
+
+    result = await service.process_alert_events(alerts)
+
+    assert result == {}
+
+    mock_repository.update_alert_association.assert_called_once()
+    mock_repository.update_incident_status.assert_called_once_with(
+        incident,
+        "resolved",
+    )
+
+
+@pytest.mark.asyncio
+async def test_unknown_resolved_alert_is_ignored(
+    service,
+    mock_database,
+    mock_repository,
+):
+    mock_repository.get_alert_association.return_value = None
+
+    alerts = [
+        {
+            "fingerprint": "unknown-fingerprint",
+            "status": "resolved",
+            "startsAt": "2026-12-16T10:00:00Z",
+        }
+    ]
+
+    result = await service.process_alert_events(alerts)
+
+    assert result == {}
+
+    mock_repository.create_incident.assert_not_awaited()
+    mock_repository.update_incident_status.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_resolved_takes_precedence_over_firing_in_same_batch(
+    service,
+    mock_database,
+    mock_repository,
+):
+    fingerprint = "duplicate-fingerprint"
+    mock_repository.get_alert_association.return_value = None
+
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        },
+        {
+            "fingerprint": fingerprint,
+            "status": "resolved",
+            "startsAt": "2026-12-16T10:00:00Z",
+        },
+    ]
+
+    result = await service.process_alert_events(alerts)
+
+    assert result == {}
+
+    mock_repository.create_incident.assert_not_awaited()
+    mock_repository.create_alert_association.assert_not_called()
