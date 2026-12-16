@@ -1,3 +1,4 @@
+
 """Validate and sanitize investigation output before persistence."""
 
 from __future__ import annotations
@@ -7,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from devops_agent.security.output_scanner import scan_output_text
+from devops_agent.core.config import settings
 from devops_agent.security.patterns import SENSITIVE_FIELD_NAMES
 
 
@@ -80,7 +81,7 @@ def _normalize_value(value: Any) -> Any:
 
 
 def _is_sensitive_field(key: Any) -> bool:
-    """Identify dictionary fields whose values must always be redacted."""
+    """Identify dictionary fields whose values must be redacted."""
     if not isinstance(key, str):
         return False
 
@@ -100,15 +101,26 @@ def _is_sensitive_field(key: Any) -> bool:
     )
 
 
+def _scan_text(value: str) -> str:
+    """Scan text only when security scanning is enabled."""
+    if not settings.security_scanning_enabled:
+        return value
+
+    # Lazy import: avoid loading LLM Guard when scanning is disabled.
+    from devops_agent.security.output_scanner import scan_output_text
+
+    return scan_output_text(value)
+
+
 def _scan_value(value: Any) -> Any:
     """
     Recursively scan structured evidence.
 
-    Sensitive dictionary fields are redacted by key.
-    All other string values are passed through output scanning.
+    When scanning is enabled, sensitive dictionary fields are redacted
+    and all other string values are passed through output scanning.
     """
     if isinstance(value, str):
-        return scan_output_text(value)
+        return _scan_text(value)
 
     if isinstance(value, list):
         return [_scan_value(item) for item in value]
@@ -120,7 +132,10 @@ def _scan_value(value: Any) -> Any:
         sanitized = {}
 
         for key, item in value.items():
-            if _is_sensitive_field(key):
+            if (
+                settings.security_scanning_enabled
+                and _is_sensitive_field(key)
+            ):
                 sanitized[key] = REDACTED
             else:
                 sanitized[key] = _scan_value(item)
@@ -137,7 +152,7 @@ def _sanitize_failures(
     return {
         name: {
             "error_type": failure.error_type,
-            "message": scan_output_text(failure.message),
+            "message": _scan_text(failure.message),
         }
         for name, failure in failures.items()
     }
@@ -197,10 +212,10 @@ def sanitize_investigation_output(
             "Evidence specialist failures do not match investigation failures."
         )
 
-    # Scan the report.
-    sanitized_report = scan_output_text(validated.report)
+    # Scan the report when security scanning is enabled.
+    sanitized_report = _scan_text(validated.report)
 
-    # Scan every evidence value, including serialized MCP tool results.
+    # Scan evidence, including serialized MCP tool results.
     sanitized_tool_results = [
         {
             "tool": item.tool,
@@ -209,8 +224,7 @@ def sanitize_investigation_output(
         for item in validated.evidence.tool_results
     ]
 
-    # Scan specialist failure messages once and use the same result
-    # in both evidence and the top-level failure collection.
+    # Scan specialist failure messages once and reuse the results.
     sanitized_failures = _sanitize_failures(
         validated.specialist_failures
     )
@@ -220,7 +234,7 @@ def sanitize_investigation_output(
         "specialist_failures": sanitized_failures,
     }
 
-    # Validate the resulting structure again after sanitization.
+    # Always validate the resulting structure, even when scanning is off.
     sanitized_validated = InvestigationOutput.model_validate(
         {
             "report": sanitized_report,
@@ -261,7 +275,7 @@ def validate_and_sanitize_failure(
         for name, failure in normalized_failures.items()
     }
 
-    sanitized_error = scan_output_text(normalized_error)
+    sanitized_error = _scan_text(normalized_error)
     sanitized_failures = _sanitize_failures(validated_failures)
 
     final_failures = {

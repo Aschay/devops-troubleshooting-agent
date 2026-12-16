@@ -34,7 +34,7 @@ BOT_INTRODUCTION = (
     "• Read-only investigation\n"
     "• Evidence-based findings\n"
     "• No automatic remediation or infrastructure changes\n\n"
-    "When an alert is received, I send an investigation report here."
+    "When a new incident requires investigation, I send the investigation report here."
 )
 
 BOT_HELP = (
@@ -84,7 +84,6 @@ def _format_inline(text: str) -> str:
 
     escaped = html.escape(text, quote=False)
 
-    # Convert Markdown links, allowing only HTTP and HTTPS URLs.
     escaped = re.sub(
         r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
         lambda match: (
@@ -94,21 +93,18 @@ def _format_inline(text: str) -> str:
         escaped,
     )
 
-    # Inline code.
     escaped = re.sub(
         r"`([^`]+)`",
         r"<code>\1</code>",
         escaped,
     )
 
-    # Bold.
     escaped = re.sub(
         r"\*\*(.+?)\*\*",
         r"<b>\1</b>",
         escaped,
     )
 
-    # Italic.
     escaped = re.sub(
         r"(?<!\*)\*([^*\n]+)\*(?!\*)",
         r"<i>\1</i>",
@@ -118,11 +114,8 @@ def _format_inline(text: str) -> str:
     return escaped
 
 
-def _format_line(line: str, in_code_block: bool = False) -> str:
+def _format_line(line: str) -> str:
     """Convert one Markdown report line into safe Telegram HTML."""
-
-    if in_code_block:
-        return html.escape(line, quote=False)
 
     if not line.strip():
         return ""
@@ -145,13 +138,48 @@ def _format_line(line: str, in_code_block: bool = False) -> str:
     return _format_inline(line)
 
 
-def _split_text(text: str) -> list[str]:
-    """Split long source text before HTML conversion."""
+def _split_plain_text(text: str) -> list[str]:
+    """
+    Split unusually long plain text without breaking Markdown syntax.
 
-    return [
-        text[index:index + MAX_FORMAT_SEGMENT_LENGTH]
-        for index in range(0, len(text), MAX_FORMAT_SEGMENT_LENGTH)
-    ] or [""]
+    Long lines use plain escaped text as a safe fallback rather than
+    risking broken bold, code, or link formatting.
+    """
+
+    words = text.split()
+    if not words:
+        return [""]
+
+    segments: list[str] = []
+    current = ""
+
+    for word in words:
+        candidate = f"{current} {word}".strip()
+
+        if len(candidate) <= MAX_FORMAT_SEGMENT_LENGTH:
+            current = candidate
+            continue
+
+        if current:
+            segments.append(current)
+
+        if len(word) > MAX_FORMAT_SEGMENT_LENGTH:
+            for index in range(
+                0,
+                len(word),
+                MAX_FORMAT_SEGMENT_LENGTH,
+            ):
+                segments.append(
+                    word[index:index + MAX_FORMAT_SEGMENT_LENGTH]
+                )
+            current = ""
+        else:
+            current = word
+
+    if current:
+        segments.append(current)
+
+    return segments
 
 
 def _format_report(report: str) -> list[str]:
@@ -167,7 +195,7 @@ def _format_report(report: str) -> list[str]:
 
         code = "\n".join(code_lines)
 
-        for segment in _split_text(code):
+        for segment in _split_plain_text(code):
             blocks.append(
                 f"<pre>{html.escape(segment, quote=False)}</pre>"
             )
@@ -192,10 +220,15 @@ def _format_report(report: str) -> list[str]:
             blocks.append("")
             continue
 
-        for segment in _split_text(line):
-            formatted = _format_line(segment)
-            if formatted:
-                blocks.append(formatted)
+        if len(line) > MAX_FORMAT_SEGMENT_LENGTH:
+            # Preserve safety and message boundaries for unusually long lines.
+            for segment in _split_plain_text(line):
+                blocks.append(html.escape(segment, quote=False))
+            continue
+
+        formatted = _format_line(line)
+        if formatted:
+            blocks.append(formatted)
 
     if in_code_block:
         flush_code_block()
@@ -204,7 +237,7 @@ def _format_report(report: str) -> list[str]:
 
 
 def _build_messages(report: str) -> list[str]:
-    """Build independently valid Telegram HTML messages within the limit."""
+    """Build valid Telegram HTML messages within the configured limit."""
 
     if not isinstance(report, str) or not report.strip():
         report = "No report content was provided."
@@ -222,50 +255,69 @@ def _build_messages(report: str) -> list[str]:
         "<b>Incident Investigation Report</b>\n\n"
     )
 
-    continuation_header = (
+    continuation_base = (
         "<b>DevOps Alert Assistant</b>\n"
         "<i>Incident Investigation Report — continued</i>\n\n"
     )
 
     blocks = _format_report(report)
 
-    messages: list[str] = []
-    current_prefix = header
+    # Reserve enough space for the longest expected continuation header.
+    continuation_reserve = len(
+        f"{continuation_base}({999}/{999})\n\n"
+    )
+    content_budget = MAX_MESSAGE_LENGTH - max(
+        len(header),
+        continuation_reserve,
+    )
+
+    chunks: list[str] = []
     current_chunk = ""
 
     for block in blocks:
         separator = "\n" if current_chunk else ""
         candidate = current_chunk + separator + block
 
-        if len(current_prefix) + len(candidate) <= MAX_MESSAGE_LENGTH:
+        if len(candidate) <= content_budget:
             current_chunk = candidate
             continue
 
         if current_chunk:
-            messages.append(f"{current_prefix}{current_chunk}")
+            chunks.append(current_chunk)
 
-        current_prefix = continuation_header
         current_chunk = block
 
-        # Every formatted fragment is bounded by source segment length.
-        # This fallback also protects against an unexpectedly long fragment.
-        if len(current_prefix) + len(current_chunk) > MAX_MESSAGE_LENGTH:
-            safe_content = html.escape(
-                block,
-                quote=False,
+        if len(current_chunk) > content_budget:
+            raise ValueError(
+                "A formatted report segment exceeds the Telegram message budget."
             )
 
-            current_chunk = ""
-            for segment in _split_text(safe_content):
-                messages.append(
-                    f"{current_prefix}{segment}"
-                )
-
     if current_chunk:
-        messages.append(f"{current_prefix}{current_chunk}")
+        chunks.append(current_chunk)
 
-    if not messages:
-        messages.append(f"{header}No report content was provided.")
+    if not chunks:
+        chunks = ["No report content was provided."]
+
+    total = len(chunks)
+    messages: list[str] = []
+
+    for index, chunk in enumerate(chunks, start=1):
+        if index == 1:
+            prefix = header
+        else:
+            prefix = (
+                f"{continuation_base}"
+                f"({index}/{total})\n\n"
+            )
+
+        message = f"{prefix}{chunk}"
+
+        if len(message) > MAX_MESSAGE_LENGTH:
+            raise ValueError(
+                "Formatted Telegram message exceeds the configured limit."
+            )
+
+        messages.append(message)
 
     return messages
 

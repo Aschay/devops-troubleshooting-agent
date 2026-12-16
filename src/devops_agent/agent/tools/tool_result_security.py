@@ -8,7 +8,7 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 
-from devops_agent.security.input_scanner import scan_input_text
+from devops_agent.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,13 @@ class SecretsRedactionMiddleware(AgentMiddleware):
 
         if not isinstance(result, ToolMessage):
             return result
+
+        # Skip scanning entirely when security is disabled.
+        if not settings.security_scanning_enabled:
+            return result
+
+        # Lazy import: do not load LLM Guard unless scanning is enabled.
+        from devops_agent.security.input_scanner import scan_input_text
 
         content = result.content
 
@@ -47,7 +54,6 @@ class SecretsRedactionMiddleware(AgentMiddleware):
                 "Security scanning failed for tool %s",
                 tool_name,
             )
-
             return result.model_copy(
                 update={
                     "content": (
