@@ -185,3 +185,57 @@ def test_extract_agent_response_from_text_blocks():
     assert _extract_agent_response(response) == (
         "First finding\nSecond finding"
     )
+
+@pytest.mark.asyncio
+async def test_other_specialists_remain_usable_after_execution_failure():
+    prometheus = FakeAgent(error=RuntimeError("Prometheus unavailable"))
+    loki = FakeAgent(
+        response={
+            "messages": [
+                type("Message", (), {"content": "Loki evidence found"})()
+            ]
+        }
+    )
+    kubernetes = FakeAgent(
+        response={
+            "messages": [
+                type("Message", (), {"content": "Kubernetes evidence found"})()
+            ]
+        }
+    )
+
+    with specialist_execution_context() as state:
+        prometheus_result = await _run_specialist(
+            name="Prometheus",
+            agent=prometheus,
+            incident="Investigate the incident",
+        )
+
+        loki_result = await _run_specialist(
+            name="Loki",
+            agent=loki,
+            incident="Investigate the incident",
+        )
+
+        kubernetes_result = await _run_specialist(
+            name="Kubernetes",
+            agent=kubernetes,
+            incident="Investigate the incident",
+        )
+
+        prometheus_retry_result = await _run_specialist(
+            name="Prometheus",
+            agent=prometheus,
+            incident="Investigate the incident",
+        )
+
+    assert json.loads(prometheus_result)["status"] == "failed"
+    assert json.loads(loki_result)["status"] == "success"
+    assert json.loads(kubernetes_result)["status"] == "success"
+    assert json.loads(prometheus_retry_result)["status"] == "skipped"
+
+    assert state.failed_specialists == {"Prometheus"}
+
+    assert prometheus.call_count == 1
+    assert loki.call_count == 1
+    assert kubernetes.call_count == 1

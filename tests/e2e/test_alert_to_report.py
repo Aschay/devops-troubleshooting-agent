@@ -1,3 +1,4 @@
+
 from types import SimpleNamespace
 
 import pytest
@@ -158,31 +159,32 @@ async def test_alert_webhook_to_sanitized_report_and_telegram(
     assert len(telegram_reports) == 1
     assert telegram_reports[0] == expected_report
 
-    # Verify the persisted incident and alert association.
+    # Verify the incident created by this specific E2E test.
     incident_result = await db_session.execute(
         select(Incident)
+        .join(
+            IncidentAlert,
+            IncidentAlert.incident_id == Incident.id,
+        )
+        .where(
+            IncidentAlert.fingerprint == "e2e-image-pull-test-001"
+        )
     )
-    incidents = incident_result.scalars().all()
-
-    assert len(incidents) == 1
-
-    incident = incidents[0]
+    incident = incident_result.scalar_one()
 
     assert incident.status == "open"
     assert incident.investigation_status == "completed"
     assert incident.investigation_thread_id == thread_id
 
+    # Verify this test's alert association.
     alert_result = await db_session.execute(
-        select(IncidentAlert)
+        select(IncidentAlert).where(
+            IncidentAlert.fingerprint == "e2e-image-pull-test-001"
+        )
     )
-    alert_associations = alert_result.scalars().all()
+    alert_association = alert_result.scalar_one()
 
-    assert len(alert_associations) == 1
-    assert (
-        alert_associations[0].fingerprint
-        == "e2e-image-pull-test-001"
-    )
-    assert alert_associations[0].incident_id == incident.id
+    assert alert_association.incident_id == incident.id
 
     # Verify the completed investigation and its evidence.
     investigation_result = await db_session.execute(

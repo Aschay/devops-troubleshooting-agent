@@ -1,8 +1,19 @@
-from sqlalchemy import func, select
+
+import asyncio
 
 import pytest
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from devops_agent.database.models import Incident, IncidentAlert, Investigation
+from devops_agent.database.models import (
+    Incident,
+    IncidentAlert,
+    Investigation,
+    InvestigationIncident,
+)
+from devops_agent.database.services import (
+    incident_service as incident_service_module,
+)
 
 
 @pytest.mark.asyncio
@@ -49,7 +60,9 @@ async def test_repeated_firing_alert_reuses_existing_incident(
     assert first[fingerprint] == second[fingerprint]
 
     count = await db_session.scalar(
-        select(func.count()).select_from(Incident)
+        select(func.count())
+        .select_from(IncidentAlert)
+        .where(IncidentAlert.fingerprint == fingerprint)
     )
     assert count == 1
 
@@ -92,7 +105,9 @@ async def test_repeated_firing_after_completion_does_not_reinvestigate(
     assert repeated == {}
 
     count = await db_session.scalar(
-        select(func.count()).select_from(Investigation)
+        select(func.count())
+        .select_from(Investigation)
+        .where(Investigation.thread_id == thread_id)
     )
     assert count == 1
 
@@ -130,23 +145,22 @@ async def test_unknown_resolved_fingerprint_does_not_create_incident(
     incident_service_factory, db_session
 ):
     service = incident_service_factory()
+    fingerprint = "lifecycle-unknown-001"
 
     result = await service.process_alert_events([{
-        "fingerprint": "lifecycle-unknown-001",
+        "fingerprint": fingerprint,
         "status": "resolved",
         "startsAt": "2026-12-16T10:00:00Z",
     }])
 
     assert result == {}
 
-    incident_count = await db_session.scalar(
-        select(func.count()).select_from(Incident)
-    )
     alert_count = await db_session.scalar(
-        select(func.count()).select_from(IncidentAlert)
+        select(func.count())
+        .select_from(IncidentAlert)
+        .where(IncidentAlert.fingerprint == fingerprint)
     )
 
-    assert incident_count == 0
     assert alert_count == 0
 
 
@@ -172,14 +186,12 @@ async def test_resolved_takes_precedence_over_firing_in_same_batch(
 
     assert result == {}
 
-    incident_count = await db_session.scalar(
-        select(func.count()).select_from(Incident)
-    )
     alert_count = await db_session.scalar(
-        select(func.count()).select_from(IncidentAlert)
+        select(func.count())
+        .select_from(IncidentAlert)
+        .where(IncidentAlert.fingerprint == fingerprint)
     )
 
-    assert incident_count == 0
     assert alert_count == 0
 
 
@@ -189,14 +201,19 @@ async def test_different_fingerprints_create_independent_incidents(
 ):
     service = incident_service_factory()
 
+    fingerprints = [
+        "lifecycle-independent-001",
+        "lifecycle-independent-002",
+    ]
+
     result = await service.process_alert_events([
         {
-            "fingerprint": "lifecycle-independent-001",
+            "fingerprint": fingerprints[0],
             "status": "firing",
             "startsAt": "2026-12-16T10:00:00Z",
         },
         {
-            "fingerprint": "lifecycle-independent-002",
+            "fingerprint": fingerprints[1],
             "status": "firing",
             "startsAt": "2026-12-16T10:01:00Z",
         },
@@ -204,8 +221,8 @@ async def test_different_fingerprints_create_independent_incidents(
 
     assert len(result) == 2
 
-    first_id = result["lifecycle-independent-001"]
-    second_id = result["lifecycle-independent-002"]
+    first_id = result[fingerprints[0]]
+    second_id = result[fingerprints[1]]
 
     assert first_id != second_id
 
@@ -252,6 +269,163 @@ async def test_firing_after_resolution_does_not_reopen_incident(
     assert incident.status == "resolved"
 
     count = await db_session.scalar(
-        select(func.count()).select_from(Incident)
+        select(func.count())
+        .select_from(IncidentAlert)
+        .where(IncidentAlert.fingerprint == fingerprint)
     )
     assert count == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
+    test_engine,
+    monkeypatch,
+):
+    # Verify this test cannot accidentally write to another database.
+    async with test_engine.connect() as connection:
+        database_name = (
+            await connection.execute(
+                select(func.current_database())
+            )
+        ).scalar_one()
+
+    assert database_name == "dev_test_db"
+
+    # Use independent connections and transactions for real concurrency.
+    independent_session_factory = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
+
+    monkeypatch.setattr(
+        incident_service_module,
+        "AsyncSessionFactory",
+        independent_session_factory,
+    )
+
+    service = incident_service_module.IncidentService()
+
+    fingerprint = "lifecycle-concurrent-001"
+    thread_ids = [
+        "lifecycle-concurrent-thread-001",
+        "lifecycle-concurrent-thread-002",
+    ]
+
+    payload = [{
+        "fingerprint": fingerprint,
+        "status": "firing",
+        "startsAt": "2026-12-16T10:00:00Z",
+    }]
+
+    incident_ids_query = select(IncidentAlert.incident_id).where(
+        IncidentAlert.fingerprint == fingerprint
+    )
+
+    try:
+        # Two concurrent requests process the same fingerprint.
+        results = await asyncio.gather(
+            service.process_alert_events(payload),
+            service.process_alert_events(payload),
+        )
+
+        returned_ids = {
+            result[fingerprint]
+            for result in results
+            if fingerprint in result
+        }
+
+        assert len(returned_ids) == 1
+        incident_id = returned_ids.pop()
+
+        async with independent_session_factory() as session:
+            incident_count = await session.scalar(
+                select(func.count())
+                .select_from(Incident)
+                .where(Incident.id.in_(incident_ids_query))
+            )
+
+            alert_count = await session.scalar(
+                select(func.count())
+                .select_from(IncidentAlert)
+                .where(IncidentAlert.fingerprint == fingerprint)
+            )
+
+            incident = await session.get(Incident, incident_id)
+
+            assert incident_count == 1
+            assert alert_count == 1
+            assert incident is not None
+            assert incident.status == "open"
+            assert incident.investigation_status == "pending"
+
+        # Two concurrent claim attempts must produce only one investigation.
+        claims = await asyncio.gather(
+            *[
+                service.claim_and_start_investigation(
+                    [incident_id],
+                    thread_id,
+                )
+                for thread_id in thread_ids
+            ]
+        )
+
+        assert sum(len(claim) for claim in claims) == 1
+
+        async with independent_session_factory() as session:
+            investigation_count = await session.scalar(
+                select(func.count())
+                .select_from(Investigation)
+                .where(Investigation.thread_id.in_(thread_ids))
+            )
+
+            association_count = await session.scalar(
+                select(func.count())
+                .select_from(InvestigationIncident)
+                .where(
+                    InvestigationIncident.incident_id == incident_id
+                )
+            )
+
+            incident = await session.get(Incident, incident_id)
+
+            assert investigation_count == 1
+            assert association_count == 1
+            assert incident.investigation_status == "running"
+
+    finally:
+        # These operations committed independently, so clean them up explicitly.
+        async with independent_session_factory() as session:
+            async with session.begin():
+                # Materialize IDs before deleting alert associations.
+                incident_ids = (
+                    await session.scalars(
+                        select(IncidentAlert.incident_id).where(
+                            IncidentAlert.fingerprint == fingerprint
+                        )
+                    )
+                ).all()
+
+                await session.execute(
+                    delete(InvestigationIncident).where(
+                        InvestigationIncident.incident_id.in_(incident_ids)
+                    )
+                )
+
+                await session.execute(
+                    delete(Investigation).where(
+                        Investigation.thread_id.in_(thread_ids)
+                    )
+                )
+
+                await session.execute(
+                    delete(IncidentAlert).where(
+                        IncidentAlert.fingerprint == fingerprint
+                    )
+                )
+
+                await session.execute(
+                    delete(Incident).where(
+                        Incident.id.in_(incident_ids)
+                    )
+                )
