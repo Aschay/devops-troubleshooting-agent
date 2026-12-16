@@ -7,7 +7,10 @@ from typing import Any
 
 from langchain.tools import tool
 
-from devops_agent.services.kubernetes_service import KubernetesService, _safe_error
+from devops_agent.services.kubernetes_service import (
+    KubernetesService,
+    _safe_error,
+)
 
 
 async def _get_service() -> KubernetesService:
@@ -19,8 +22,7 @@ async def _get_service() -> KubernetesService:
 async def discover_resources() -> dict[str, Any]:
     """Discover the Kubernetes resource types permitted for investigation.
 
-    Call this when you need to identify supported Kubernetes resource
-    kinds and their API versions.
+    Use this to identify supported resource kinds and API versions.
     """
     service = await _get_service()
 
@@ -29,6 +31,7 @@ async def discover_resources() -> dict[str, Any]:
         return {
             "success": True,
             "resources": resources,
+            "count": len(resources),
         }
     except Exception as exc:
         return {
@@ -46,7 +49,7 @@ async def get_resource(
     name: str,
     namespace: str = "",
 ) -> dict[str, Any]:
-    """Retrieve one Kubernetes resource.
+    """Retrieve one Kubernetes resource with diagnostic fields.
 
     Args:
         api_version: Kubernetes API version, e.g. v1 or apps/v1.
@@ -91,8 +94,7 @@ async def list_resources(
     Args:
         api_version: Kubernetes API version, e.g. v1 or apps/v1.
         kind: Kubernetes resource kind, e.g. Pod or Deployment.
-        namespace: Namespace to restrict the listing. Empty means all
-            namespaces for namespaced resources.
+        namespace: Namespace restriction. Empty means all namespaces.
         label_selector: Optional Kubernetes label selector.
         field_selector: Optional Kubernetes field selector.
         limit: Maximum number of returned resources, capped by the service.
@@ -128,9 +130,10 @@ async def get_events(
     involved_object_name: str = "",
     limit: int = 50,
 ) -> dict[str, Any]:
-    """Retrieve Kubernetes events from a namespace.
+    """Retrieve namespace events, prioritizing warnings and recent events.
 
     Optionally restrict events to a specific involved object name.
+    Output is bounded and reports omitted events when truncation occurs.
     """
     service = await _get_service()
 
@@ -162,12 +165,12 @@ async def get_pod_logs(
     tail_lines: int = 100,
     previous: bool = False,
 ) -> dict[str, Any]:
-    """Retrieve recent logs from a Kubernetes pod container.
+    """Retrieve recent, bounded logs from a Kubernetes pod container.
 
     Args:
         namespace: Pod namespace.
         pod_name: Exact pod name.
-        container: Container name. Leave empty for the default container.
+        container: Container name. Empty uses the default container.
         tail_lines: Maximum number of trailing log lines.
         previous: Retrieve logs from the previous terminated container.
     """
@@ -238,8 +241,8 @@ async def watch_resources(
 ) -> dict[str, Any]:
     """Observe Kubernetes resource changes for a short bounded period.
 
-    Use only when a short observation window is necessary to investigate
-    a changing resource. This is not a persistent watch.
+    Use only when a short observation window is necessary.
+    This is not a persistent watch.
     """
     service = await _get_service()
 
@@ -263,13 +266,12 @@ async def watch_resources(
     finally:
         await service.close()
 
+
 kubernetes_tools = [
-      discover_resources,
-        get_resource,
-        list_resources,
-        get_events,
-        get_pod_logs,
-        get_resource_relationships,
-        # Keep watch_resources out of the default agent toolset.
-        # It can be enabled explicitly if short-lived observation is needed.
+    discover_resources,
+    get_resource,
+    list_resources,
+    get_events,
+    get_pod_logs,
+    get_resource_relationships,
 ]

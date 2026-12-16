@@ -1,9 +1,7 @@
 
 import logging
 from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
-
 from devops_agent.api.alerts import incident_service, router as alerts_router
 from devops_agent.agent.coordinator_agent import create_coordinator_agent
 from devops_agent.agent.persistence.checkpointer import create_checkpointer

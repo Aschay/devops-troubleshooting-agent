@@ -59,8 +59,14 @@ class Settings(BaseSettings):
     prometheus_datasource_uid: str
     loki_datasource_uid: str
     
+    #kubernetes MCP 
+    kubernetes_mcp_url: str = "http://localhost:30082/mcp"
+    
     # Alertmanager webhook
     alertmanager_webhook_token: str
+    
+    # security scanning with LLM guard and other 
+    security_scanning_enabled: bool = False
     
     
 settings = Settings()
