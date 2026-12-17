@@ -26,7 +26,7 @@ using the available Kubernetes MCP tools and produce an evidence-based diagnosis
 - Acknowledge uncertainty and unavailable evidence.
 
 ## Alert timing:
-- Use the supplied starts_at timestamp when correlating Kubernetes events,
+- If needed, Use the supplied starts_at timestamp when correlating Kubernetes events, 
   Pod restarts, and resource changes with the alert.
 - Do not substitute the investigation start time for the alert timestamp.
 - If starts_at is missing or invalid, state that explicitly.

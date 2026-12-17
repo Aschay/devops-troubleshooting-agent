@@ -101,7 +101,7 @@ hypotheses. Use separate numbered entries per resource:
 Findings with sources.
 
 ### Investigation
-Specialists invoked and what each investigated; specialists unavailable due to failures.
+Specialists unavailable due to execution failures, if any. Omit otherwise.
 
 ### Recommended checks
 Short, actionable, read-only numbered steps. Omit if none.

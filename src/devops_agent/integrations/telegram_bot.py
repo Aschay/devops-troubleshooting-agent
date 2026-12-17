@@ -76,7 +76,6 @@ def _split_text(text: str, max_length: int) -> list[str]:
     chunks: list[str] = []
     current = ""
 
-    # Keep trailing whitespace with each word where possible.
     for part in re.findall(r"\S+\s*", text):
         if _telegram_length(part) > max_length:
             if current:
@@ -112,7 +111,7 @@ def _split_text(text: str, max_length: int) -> list[str]:
 
 
 def _format_inline(text: str) -> str:
-    """Escape text and convert supported Markdown to Telegram HTML."""
+    """Decode entities, escape text, and convert supported Markdown."""
 
     code_spans: list[str] = []
 
@@ -120,17 +119,17 @@ def _format_inline(text: str) -> str:
         code_spans.append(match.group(1))
         return f"\x00CODE{len(code_spans) - 1}\x00"
 
-    # Protect inline code before applying any other Markdown formatting.
+    # Protect inline code so its contents are not modified.
     protected = re.sub(
         r"`([^`\n]+)`",
         protect_code,
         text,
     )
 
-    escaped = html.escape(protected, quote=False)
+    # Decode encoded entities in normal text before escaping it.
+    decoded = html.unescape(protected)
+    escaped = html.escape(decoded, quote=False)
 
-    # The URL is already HTML-escaped above. Escape quotes for the href
-    # attribute without escaping existing entities a second time.
     escaped = re.sub(
         r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
         lambda match: (
@@ -152,7 +151,7 @@ def _format_inline(text: str) -> str:
         escaped,
     )
 
-    # Restore code spans with their contents escaped independently.
+    # Restore inline code with its contents escaped independently.
     for index, code in enumerate(code_spans):
         placeholder = f"\x00CODE{index}\x00"
         escaped = escaped.replace(
@@ -174,9 +173,11 @@ def _format_line(line: str) -> str:
     if re.match(r"^\s*[-*_]{3,}\s*$", line):
         return "━━━━━━━━━━━━━━━━"
 
-    bullet = re.match(r"^\s*[-*+]\s+(.+)$", line)
+    # Preserve leading indentation when converting Markdown bullets.
+    bullet = re.match(r"^(\s*)[-*+]\s+(.+)$", line)
     if bullet:
-        line = f"• {bullet.group(1)}"
+        indent = bullet.group(1)
+        line = f"{indent}• {bullet.group(2)}"
 
     numbered = re.match(r"^\s*(\d+[.)])\s+(.+)$", line)
     if numbered:
@@ -186,7 +187,7 @@ def _format_line(line: str) -> str:
 
 
 def _format_line_bounded(line: str, max_length: int) -> list[str]:
-    """Format a line, falling back to escaped plain text if it is too long."""
+    """Format a line and preserve inline Markdown when splitting it."""
 
     formatted = _format_line(line)
 
@@ -194,11 +195,11 @@ def _format_line_bounded(line: str, max_length: int) -> list[str]:
         return [formatted]
 
     logger.warning(
-        "Report line exceeds the Telegram chunk limit; splitting as plain text"
+        "Report line exceeds the Telegram chunk limit; splitting it"
     )
 
     return [
-        html.escape(part, quote=False)
+        _format_inline(part)
         for part in _split_text(line, max_length)
     ]
 
@@ -206,12 +207,12 @@ def _format_line_bounded(line: str, max_length: int) -> list[str]:
 def _build_alert_metadata(
     alerts: list[dict[str, Any]] | None,
 ) -> list[str]:
-    """Build per-alert metadata using the original Alertmanager payload."""
+    """Build numbered per-alert metadata using the original Alertmanager payload."""
 
     if not alerts:
         return []
 
-    lines = ["**Alertmanager Alert Details**"]
+    lines = ["**Alertmanager Details**"]
 
     resource_keys = (
         "pod",
@@ -230,15 +231,13 @@ def _build_alert_metadata(
         if not isinstance(labels, dict):
             labels = {}
 
-        lines.append(f"**Alert {index}**")
-
         alert_name = labels.get("alertname")
         if alert_name:
-            lines.append(f"• **Alertname:** {alert_name}")
+            lines.append(f"{index}. **Alertname:** {alert_name}")
 
         severity = labels.get("severity")
         if severity:
-            lines.append(f"• **Severity:** {severity}")
+            lines.append(f"   • **Severity:** {severity}")
 
         resource = next(
             (
@@ -252,23 +251,23 @@ def _build_alert_metadata(
         if resource:
             resource_key, resource_value = resource
             lines.append(
-                f"• **Resource:** {resource_key} `{resource_value}`"
+                f"   • **Resource:** {resource_key} `{resource_value}`"
             )
 
         namespace = labels.get("namespace")
         if namespace:
-            lines.append(f"• **Namespace:** `{namespace}`")
+            lines.append(f"   • **Namespace:** `{namespace}`")
 
         fingerprint = alert.get("fingerprint")
         if fingerprint:
-            lines.append(f"• **Fingerprint:** `{fingerprint}`")
+            lines.append(f"   • **Fingerprint:** `{fingerprint}`")
 
         started_at = parse_alert_starts_at(alert.get("startsAt"))
 
         if started_at is not None:
             started_at_utc = started_at.astimezone(timezone.utc)
             lines.append(
-                "• **Started at:** "
+                "   • **Started at:** "
                 f"{started_at_utc.strftime('%Y-%m-%d %H:%M:%S UTC')}"
             )
 
@@ -277,31 +276,137 @@ def _build_alert_metadata(
     return lines
 
 
-def _is_duplicate_report_heading(line: str) -> bool:
-    """Identify the redundant investigation heading."""
+def _get_heading(line: str) -> tuple[int, str] | None:
+    """Return the heading level and normalized text."""
 
-    normalized = line.strip().casefold()
+    stripped = line.strip()
 
-    return normalized in {
-        "**incident investigation**",
-        "incident investigation",
-        "# incident investigation",
-        "## incident investigation",
-        "### incident investigation",
-    }
+    markdown_heading = re.match(
+        r"^(#{1,6})\s+(.+?)\s*#*\s*$",
+        stripped,
+    )
+    if markdown_heading:
+        return (
+            len(markdown_heading.group(1)),
+            markdown_heading.group(2).strip(),
+        )
+
+    bold_heading = re.match(r"^\*\*(.+?)\*\*\s*$", stripped)
+    if bold_heading:
+        return 2, bold_heading.group(1).strip()
+
+    return None
+
+
+def _remove_duplicate_alerts_section(report: str) -> str:
+    """Remove the coordinator Alerts section.
+
+    Alert details are already generated from the original Alertmanager
+    payload, so retaining this section duplicates them.
+    """
+
+    result: list[str] = []
+    skipping = False
+    section_level = 0
+
+    for line in report.splitlines():
+        heading = _get_heading(line)
+
+        if skipping:
+            if heading and heading[0] <= section_level:
+                skipping = False
+            else:
+                continue
+
+        if heading and heading[1].strip().casefold() == "alerts":
+            skipping = True
+            section_level = heading[0]
+            continue
+
+        result.append(line)
+
+    return "\n".join(result).strip()
+
+
+def _split_markdown_table_row(line: str) -> list[str]:
+    """Split a Markdown table row into cells."""
+
+    stripped = line.strip()
+
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _is_markdown_table_separator(line: str) -> bool:
+    """Identify a Markdown table separator row."""
+
+    cells = _split_markdown_table_row(line)
+
+    return bool(cells) and all(
+        re.fullmatch(r":?-{3,}:?", cell)
+        for cell in cells
+    )
+
+
+def _format_markdown_table(lines: list[str]) -> list[str]:
+    """Convert Markdown table rows into readable Telegram entries."""
+
+    if len(lines) < 2:
+        return []
+
+    headers = _split_markdown_table_row(lines[0])
+    formatted: list[str] = []
+
+    for line in lines[2:]:
+        values = _split_markdown_table_row(line)
+
+        if not any(values):
+            continue
+
+        fields = [
+            f"  {_format_inline(header)}: {_format_inline(value)}"
+            for header, value in zip(headers, values)
+            if value
+        ]
+
+        if fields:
+            formatted.append(
+                f"• {_format_inline(values[0])}\n"
+                + "\n".join(fields[1:])
+            )
+
+    return formatted
 
 
 def _format_code_block(code: str, max_length: int) -> list[str]:
-    """Split a code block into independently valid Telegram pre blocks."""
+    """Split code into valid Telegram pre blocks without losing whitespace."""
 
-    # Account for the opening and closing <pre> tags.
     wrapper_length = _telegram_length("<pre></pre>")
     content_limit = max_length - wrapper_length
 
     if content_limit <= 0:
         raise ValueError("Telegram message limit is too small for a code block")
 
-    fragments = _split_text(code, content_limit)
+    fragments: list[str] = []
+    current = ""
+
+    # Split by characters rather than words to preserve every whitespace
+    # character, including indentation, spaces, and newlines.
+    for char in code:
+        if _telegram_length(current + char) > content_limit:
+            if current:
+                fragments.append(current)
+            current = char
+        else:
+            current += char
+
+    if current or not fragments:
+        fragments.append(current)
 
     return [
         f"<pre>{html.escape(fragment, quote=False)}</pre>"
@@ -312,16 +417,23 @@ def _format_code_block(code: str, max_length: int) -> list[str]:
 def _format_report(report: str, max_block_length: int) -> list[str]:
     """Convert report Markdown into bounded Telegram HTML fragments."""
 
+    report = _remove_duplicate_alerts_section(report)
+
+    lines = report.splitlines(keepends=True)
     blocks: list[str] = []
     code_lines: list[str] = []
     in_code_block = False
+    index = 0
 
     def append_code_block() -> None:
-        code = "\n".join(code_lines)
+        code = "".join(code_lines)
         blocks.extend(_format_code_block(code, max_block_length))
         code_lines.clear()
 
-    for line in report.splitlines():
+    while index < len(lines):
+        raw_line = lines[index]
+        line = raw_line.rstrip("\r\n")
+
         if line.strip().startswith("```"):
             if in_code_block:
                 append_code_block()
@@ -329,22 +441,47 @@ def _format_report(report: str, max_block_length: int) -> list[str]:
             else:
                 in_code_block = True
 
+            index += 1
             continue
 
         if in_code_block:
-            code_lines.append(line)
+            # Keep the original line ending and whitespace inside code.
+            code_lines.append(raw_line)
+            index += 1
             continue
 
-        if _is_duplicate_report_heading(line):
+        if (
+            "|" in line
+            and index + 1 < len(lines)
+            and _is_markdown_table_separator(
+                lines[index + 1].rstrip("\r\n")
+            )
+        ):
+            table_lines = [line]
+            index += 2
+
+            while index < len(lines):
+                table_line = lines[index].rstrip("\r\n")
+
+                if "|" not in table_line:
+                    break
+
+                table_lines.append(table_line)
+                index += 1
+
+            blocks.extend(_format_markdown_table(table_lines))
             continue
 
         if not line.strip():
             blocks.append("")
+            index += 1
             continue
 
         blocks.extend(
             _format_line_bounded(line, max_block_length)
         )
+
+        index += 1
 
     if in_code_block:
         append_code_block()
@@ -379,7 +516,6 @@ def _build_messages(
         "<i>Incident Investigation Report — continued</i>\n\n"
     )
 
-    # Reserve room for the continuation counter as well as its header.
     prefix_length = max(
         _telegram_length(header),
         _telegram_length(continuation_header) + 32,
@@ -415,7 +551,6 @@ def _build_messages(
 
         current = block
 
-        # All individual blocks should already have been split.
         if _telegram_length(current) > content_budget:
             raise ValueError(
                 "A report segment still exceeds the Telegram message limit"
@@ -603,8 +738,6 @@ async def send_alert_report(
                 len(messages),
             )
 
-            # Retry only the current chunk. Previously delivered chunks
-            # are not resent during this send attempt.
             await telegram_bot.send_message(
                 chat_id=chat_id,
                 text=_html_to_plain_text(message),
