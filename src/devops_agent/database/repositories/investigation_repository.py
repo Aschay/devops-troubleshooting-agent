@@ -1,191 +1,254 @@
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from devops_agent.database.models import (
-    IncidentAlert,
-    Investigation,
-    InvestigationIncident,
+from devops_agent.database.engine import AsyncSessionFactory
+from devops_agent.database.repositories.incident_repository import (
+    IncidentRepository,
+)
+from devops_agent.database.repositories.investigation_repository import (
+    InvestigationRepository,
 )
 
+logger = logging.getLogger(__name__)
 
-class InvestigationRepository:
+MAX_RECOVERY_ATTEMPTS = 2
 
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
 
-    async def create_investigation(
+def parse_alert_starts_at(value: Any) -> datetime | None:
+    """Parse an Alertmanager startsAt value and normalize it to UTC."""
+
+    if not isinstance(value, str) or not value:
+        return None
+
+    try:
+        starts_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+    if starts_at.tzinfo is None:
+        return None
+
+    return starts_at.astimezone(timezone.utc)
+
+
+class IncidentService:
+
+    async def process_alert_events(
+        self,
+        alerts: list[dict[str, Any]],
+    ) -> dict[str, UUID]:
+        """Persist alert lifecycle changes and return pending incidents."""
+
+        incidents_to_investigate: dict[str, UUID] = {}
+        parsed_alerts: dict[str, tuple[str, datetime, dict[str, Any]]] = {}
+
+        for alert in alerts:
+            fingerprint = alert.get("fingerprint")
+            status = alert.get("status")
+            starts_at = parse_alert_starts_at(alert.get("startsAt"))
+
+            if not fingerprint or status not in {"firing", "resolved"}:
+                continue
+
+            if starts_at is None:
+                logger.warning(
+                    "Skipping alert with missing or invalid startsAt: "
+                    "fingerprint=%s status=%s",
+                    fingerprint,
+                    status,
+                )
+                continue
+
+            current = parsed_alerts.get(fingerprint)
+
+            if current is None or (
+                current[0] == "firing" and status == "resolved"
+            ):
+                parsed_alerts[fingerprint] = (
+                    status,
+                    starts_at,
+                    alert,
+                )
+
+        async with AsyncSessionFactory() as session:
+            async with session.begin():
+                repository = IncidentRepository(session)
+
+                for fingerprint in sorted(parsed_alerts):
+                    status, starts_at, alert = parsed_alerts[fingerprint]
+
+                    await repository.lock_fingerprint(fingerprint)
+
+                    received_at = datetime.now(timezone.utc)
+
+                    association = await repository.get_alert_association(
+                        fingerprint,
+                    )
+
+                    if status == "firing":
+                        if association is not None:
+                            repository.update_alert_association(
+                                association,
+                                received_at=received_at,
+                            )
+
+                            incident = await repository.get_incident(
+                                association.incident_id
+                            )
+
+                            if (
+                                incident is not None
+                                and incident.status == "open"
+                                and incident.investigation_status == "pending"
+                            ):
+                                incidents_to_investigate[fingerprint] = (
+                                    incident.id
+                                )
+
+                            continue
+
+                        incident = await repository.create_incident()
+
+                        repository.create_alert_association(
+                            fingerprint=fingerprint,
+                            starts_at=starts_at,
+                            incident_id=incident.id,
+                            received_at=received_at,
+                        )
+
+                        incidents_to_investigate[fingerprint] = incident.id
+
+                    else:
+                        if association is None:
+                            continue
+
+                        repository.update_alert_association(
+                            association,
+                            received_at=received_at,
+                        )
+
+                        incident = await repository.get_incident(
+                            association.incident_id
+                        )
+
+                        if incident is not None and incident.status == "open":
+                            repository.update_incident_status(
+                                incident,
+                                "resolved",
+                            )
+
+        return incidents_to_investigate
+
+    async def claim_and_start_investigation(
         self,
         incident_ids: list[UUID],
         thread_id: str,
         alertmanager_payload: dict[str, Any],
-    ) -> Investigation:
-        investigation = Investigation(
-            thread_id=thread_id,
-            status="running",
-            alertmanager_payload=alertmanager_payload,
-        )
+    ) -> list[UUID]:
+        """Atomically claim incidents and create their investigation."""
 
-        self.session.add(investigation)
-        await self.session.flush()
+        if not incident_ids:
+            return []
 
-        self.session.add_all(
-            [
-                InvestigationIncident(
-                    investigation_id=investigation.id,
-                    incident_id=incident_id,
+        async with AsyncSessionFactory() as session:
+            async with session.begin():
+                incident_repository = IncidentRepository(session)
+                investigation_repository = InvestigationRepository(session)
+
+                claimed_ids = await incident_repository.claim_pending_incidents(
+                    incident_ids,
+                    thread_id,
                 )
-                for incident_id in incident_ids
-            ]
-        )
 
-        return investigation
+                if not claimed_ids:
+                    return []
 
-    async def get_running_investigations(self) -> list[dict[str, Any]]:
-        statement = (
-            select(
-                Investigation,
-                InvestigationIncident.incident_id,
-                IncidentAlert.fingerprint,
+                await investigation_repository.create_investigation(
+                    claimed_ids,
+                    thread_id,
+                    alertmanager_payload,
+                )
+
+                return claimed_ids
+
+    async def prepare_investigation_recovery(
+        self,
+    ) -> list[dict[str, Any]]:
+        """Retrieve running investigations without reserving recovery attempts."""
+
+        async with AsyncSessionFactory() as session:
+            investigation_repository = InvestigationRepository(session)
+
+            running_investigations = (
+                await investigation_repository.get_running_investigations()
             )
-            .outerjoin(
-                InvestigationIncident,
-                InvestigationIncident.investigation_id == Investigation.id,
-            )
-            .outerjoin(
-                IncidentAlert,
-                IncidentAlert.incident_id == InvestigationIncident.incident_id,
-            )
-            .where(Investigation.status == "running")
-            .order_by(Investigation.started_at)
-        )
 
-        result = await self.session.execute(statement)
-
-        investigations: dict[str, dict[str, Any]] = {}
-
-        for investigation, incident_id, fingerprint in result:
-            item = investigations.setdefault(
-                investigation.thread_id,
+            return [
                 {
-                    "investigation": investigation,
-                    "incident_ids": set(),
-                    "fingerprints": set(),
-                },
-            )
-
-            if incident_id is not None:
-                item["incident_ids"].add(incident_id)
-
-            if fingerprint is not None:
-                item["fingerprints"].add(fingerprint)
-
-        return [
-            {
-                "investigation": item["investigation"],
-                "incident_ids": list(item["incident_ids"]),
-                "fingerprints": list(item["fingerprints"]),
-            }
-            for item in investigations.values()
-        ]
-    
-    
-    async def get_recovery_attempts(self, thread_id: str) -> int | None:
-        statement = select(Investigation.recovery_attempts).where(
-            Investigation.thread_id == thread_id,
-            Investigation.status == "running",
-        )
-
-        result = await self.session.execute(statement)
-        return result.scalar_one_or_none()    
-
-    async def increment_recovery_attempt(
-        self,
-        thread_id: str,
-        max_attempts: int = 2,
-    ) -> int | None:
-        statement = (
-            update(Investigation)
-            .where(
-                Investigation.thread_id == thread_id,
-                Investigation.status == "running",
-                Investigation.recovery_attempts < max_attempts,
-            )
-            .values(
-                recovery_attempts=Investigation.recovery_attempts + 1,
-            )
-            .returning(Investigation.recovery_attempts)
-        )
-
-        result = await self.session.execute(statement)
-        return result.scalar_one_or_none()
-
-    async def fail_exhausted_recovery(
-        self,
-        thread_id: str,
-        max_attempts: int = 2,
-    ) -> bool:
-        statement = (
-            update(Investigation)
-            .where(
-                Investigation.thread_id == thread_id,
-                Investigation.status == "running",
-                Investigation.recovery_attempts >= max_attempts,
-            )
-            .values(
-                status="failed",
-                error="Maximum recovery attempts exhausted.",
-                completed_at=datetime.now(timezone.utc),
-            )
-            .returning(Investigation.thread_id)
-        )
-
-        result = await self.session.execute(statement)
-        return result.scalar_one_or_none() is not None
+                    "thread_id": item["investigation"].thread_id,
+                    "incident_ids": item["incident_ids"],
+                    "fingerprints": item["fingerprints"],
+                    "alertmanager_payload": (
+                        item["investigation"].alertmanager_payload
+                    ),
+                }
+                for item in running_investigations
+            ]
 
     async def complete_investigation(
         self,
+        incident_ids: list[UUID],
         thread_id: str,
         report: str,
         evidence: dict[str, Any] | None = None,
         specialist_failures: dict[str, Any] | None = None,
     ) -> None:
-        await self.session.execute(
-            update(Investigation)
-            .where(
-                Investigation.thread_id == thread_id,
-                Investigation.status == "running",
-            )
-            .values(
-                status="completed",
-                report=report,
-                evidence=evidence,
-                specialist_failures=specialist_failures,
-                completed_at=datetime.now(timezone.utc),
-                error=None,
-            )
-        )
+        """Persist investigation completion and its incident states."""
+
+        async with AsyncSessionFactory() as session:
+            async with session.begin():
+                incident_repository = IncidentRepository(session)
+                investigation_repository = InvestigationRepository(session)
+
+                await incident_repository.update_investigation_status(
+                    incident_ids=incident_ids,
+                    thread_id=thread_id,
+                    status="completed",
+                    last_investigated_at=datetime.now(timezone.utc),
+                )
+
+                await investigation_repository.complete_investigation(
+                    thread_id=thread_id,
+                    report=report,
+                    evidence=evidence,
+                    specialist_failures=specialist_failures,
+                )
 
     async def fail_investigation(
         self,
+        incident_ids: list[UUID],
         thread_id: str,
         error: str | None = None,
         specialist_failures: dict[str, Any] | None = None,
     ) -> None:
-        await self.session.execute(
-            update(Investigation)
-            .where(
-                Investigation.thread_id == thread_id,
-                Investigation.status == "running",
-            )
-            .values(
-                status="failed",
-                error=error,
-                specialist_failures=specialist_failures,
-                completed_at=datetime.now(timezone.utc),
-            )
-        )
+        """Persist investigation failure and its incident states."""
+
+        async with AsyncSessionFactory() as session:
+            async with session.begin():
+                incident_repository = IncidentRepository(session)
+                investigation_repository = InvestigationRepository(session)
+
+                await incident_repository.update_investigation_status(
+                    incident_ids=incident_ids,
+                    thread_id=thread_id,
+                    status="failed",
+                )
+
+                await investigation_repository.fail_investigation(
+                    thread_id=thread_id,
+                    error=error,
+                    specialist_failures=specialist_failures,
+                )
