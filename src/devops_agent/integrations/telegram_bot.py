@@ -2,7 +2,8 @@
 import html
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Any
 
 from telegram import Bot, Update
 from telegram.constants import ParseMode
@@ -13,6 +14,9 @@ from telegram.ext import (
 )
 
 from devops_agent.core.config import settings
+from devops_agent.database.services.incident_service import (
+    parse_alert_starts_at,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +24,7 @@ telegram_application: Application | None = None
 telegram_bot: Bot | None = None
 
 MAX_MESSAGE_LENGTH = 3500
-MAX_FORMAT_SEGMENT_LENGTH = 400
+
 
 BOT_INTRODUCTION = (
     "<b>DevOps Alert Assistant</b>\n"
@@ -80,7 +84,7 @@ async def help_command(
 
 
 def _format_inline(text: str) -> str:
-    """Escape text and convert supported inline Markdown to Telegram HTML."""
+    """Escape text and convert supported Markdown to Telegram HTML."""
 
     escaped = html.escape(text, quote=False)
 
@@ -115,8 +119,6 @@ def _format_inline(text: str) -> str:
 
 
 def _format_line(line: str) -> str:
-    """Convert one Markdown report line into safe Telegram HTML."""
-
     if not line.strip():
         return ""
 
@@ -138,74 +140,109 @@ def _format_line(line: str) -> str:
     return _format_inline(line)
 
 
-def _split_plain_text(text: str) -> list[str]:
-    """
-    Split unusually long plain text without breaking Markdown syntax.
+def _build_alert_metadata(
+    alerts: list[dict[str, Any]] | None,
+) -> list[str]:
+    """Build per-alert metadata using the original Alertmanager payload."""
 
-    Long lines use plain escaped text as a safe fallback rather than
-    risking broken bold, code, or link formatting.
-    """
+    if not alerts:
+        return []
 
-    words = text.split()
-    if not words:
-        return [""]
+    lines = ["**Alertmanager Alert Details**"]
 
-    segments: list[str] = []
-    current = ""
+    resource_keys = (
+        "pod",
+        "deployment",
+        "statefulset",
+        "daemonset",
+        "node",
+        "service",
+        "job",
+        "container",
+    )
 
-    for word in words:
-        candidate = f"{current} {word}".strip()
+    for index, alert in enumerate(alerts, start=1):
+        labels = alert.get("labels") or {}
 
-        if len(candidate) <= MAX_FORMAT_SEGMENT_LENGTH:
-            current = candidate
-            continue
+        if not isinstance(labels, dict):
+            labels = {}
 
-        if current:
-            segments.append(current)
+        lines.append(f"**Alert {index}**")
 
-        if len(word) > MAX_FORMAT_SEGMENT_LENGTH:
-            for index in range(
-                0,
-                len(word),
-                MAX_FORMAT_SEGMENT_LENGTH,
-            ):
-                segments.append(
-                    word[index:index + MAX_FORMAT_SEGMENT_LENGTH]
-                )
-            current = ""
-        else:
-            current = word
+        alert_name = labels.get("alertname")
+        if alert_name:
+            lines.append(f"• **Alertname:** {alert_name}")
 
-    if current:
-        segments.append(current)
+        severity = labels.get("severity")
+        if severity:
+            lines.append(f"• **Severity:** {severity}")
 
-    return segments
+        resource = next(
+            (
+                (key, labels[key])
+                for key in resource_keys
+                if labels.get(key)
+            ),
+            None,
+        )
+
+        if resource:
+            resource_key, resource_value = resource
+            lines.append(
+                f"• **Resource:** {resource_key} `{resource_value}`"
+            )
+
+        namespace = labels.get("namespace")
+        if namespace:
+            lines.append(f"• **Namespace:** `{namespace}`")
+
+        fingerprint = alert.get("fingerprint")
+        if fingerprint:
+            lines.append(f"• **Fingerprint:** `{fingerprint}`")
+
+        started_at = parse_alert_starts_at(alert.get("startsAt"))
+
+        if started_at is not None:
+            started_at_utc = started_at.astimezone(timezone.utc)
+            lines.append(
+                "• **Started at:** "
+                f"{started_at_utc.strftime('%Y-%m-%d %H:%M:%S UTC')}"
+            )
+
+        lines.append("")
+
+    return lines
+
+
+def _is_duplicate_report_heading(line: str) -> bool:
+    """Identify the redundant investigation heading."""
+
+    normalized = line.strip().casefold()
+
+    return normalized in {
+        "**incident investigation**",
+        "incident investigation",
+        "# incident investigation",
+        "## incident investigation",
+        "### incident investigation",
+    }
 
 
 def _format_report(report: str) -> list[str]:
-    """Convert Markdown into independently valid HTML fragments."""
+    """Convert report Markdown into Telegram HTML fragments."""
 
     blocks: list[str] = []
     code_lines: list[str] = []
     in_code_block = False
 
-    def flush_code_block() -> None:
-        if not code_lines:
-            return
-
-        code = "\n".join(code_lines)
-
-        for segment in _split_plain_text(code):
-            blocks.append(
-                f"<pre>{html.escape(segment, quote=False)}</pre>"
-            )
-
-        code_lines.clear()
-
     for line in report.splitlines():
         if line.strip().startswith("```"):
             if in_code_block:
-                flush_code_block()
+                code = "\n".join(code_lines)
+                blocks.append(
+                    f"<pre>{html.escape(code, quote=False)}</pre>"
+                )
+                code_lines.clear()
                 in_code_block = False
             else:
                 in_code_block = True
@@ -216,101 +253,104 @@ def _format_report(report: str) -> list[str]:
             code_lines.append(line)
             continue
 
+        if _is_duplicate_report_heading(line):
+            continue
+
         if not line.strip():
             blocks.append("")
             continue
 
-        if len(line) > MAX_FORMAT_SEGMENT_LENGTH:
-            # Preserve safety and message boundaries for unusually long lines.
-            for segment in _split_plain_text(line):
-                blocks.append(html.escape(segment, quote=False))
-            continue
+        blocks.append(_format_line(line))
 
-        formatted = _format_line(line)
-        if formatted:
-            blocks.append(formatted)
-
-    if in_code_block:
-        flush_code_block()
+    if in_code_block and code_lines:
+        code = "\n".join(code_lines)
+        blocks.append(
+            f"<pre>{html.escape(code, quote=False)}</pre>"
+        )
 
     return blocks
 
 
-def _build_messages(report: str) -> list[str]:
-    """Build valid Telegram HTML messages within the configured limit."""
+def _build_messages(
+    report: str,
+    alerts: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Build Telegram HTML messages within the configured size limit."""
 
     if not isinstance(report, str) or not report.strip():
         report = "No report content was provided."
 
-    timestamp = datetime.now().astimezone().strftime(
-        "%Y-%m-%d %H:%M:%S %Z"
+    generated_at = datetime.now(timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
     )
 
     header = (
         "<b>DevOps Alert Assistant</b>\n"
         "<i>Automated, read-only infrastructure investigation</i>\n\n"
         "<b>Status:</b> Investigation completed\n"
-        f"<b>Generated:</b> {html.escape(timestamp)}\n\n"
+        f"<b>Generated:</b> {html.escape(generated_at)}\n\n"
         "━━━━━━━━━━━━━━━━━━━━━━━━\n"
         "<b>Incident Investigation Report</b>\n\n"
     )
 
-    continuation_base = (
+    continuation_header = (
         "<b>DevOps Alert Assistant</b>\n"
         "<i>Incident Investigation Report — continued</i>\n\n"
     )
 
-    blocks = _format_report(report)
+    metadata_blocks = [
+        _format_line(line)
+        for line in _build_alert_metadata(alerts)
+    ]
 
-    # Reserve enough space for the longest expected continuation header.
-    continuation_reserve = len(
-        f"{continuation_base}({999}/{999})\n\n"
-    )
+    report_blocks = _format_report(report)
+
+    blocks = metadata_blocks + report_blocks
+
     content_budget = MAX_MESSAGE_LENGTH - max(
         len(header),
-        continuation_reserve,
+        len(continuation_header) + 20,
     )
 
     chunks: list[str] = []
-    current_chunk = ""
+    current = ""
 
     for block in blocks:
-        separator = "\n" if current_chunk else ""
-        candidate = current_chunk + separator + block
+        candidate = f"{current}\n{block}" if current else block
 
         if len(candidate) <= content_budget:
-            current_chunk = candidate
+            current = candidate
             continue
 
-        if current_chunk:
-            chunks.append(current_chunk)
+        if current:
+            chunks.append(current)
 
-        current_chunk = block
+        current = block
 
-        if len(current_chunk) > content_budget:
+        if len(current) > content_budget:
             raise ValueError(
-                "A formatted report segment exceeds the Telegram message budget."
+                "A formatted report segment exceeds the Telegram message limit."
             )
 
-    if current_chunk:
-        chunks.append(current_chunk)
+    if current:
+        chunks.append(current)
 
     if not chunks:
         chunks = ["No report content was provided."]
 
-    total = len(chunks)
     messages: list[str] = []
+    total = len(chunks)
 
     for index, chunk in enumerate(chunks, start=1):
         if index == 1:
             prefix = header
         else:
             prefix = (
-                f"{continuation_base}"
+                f"{continuation_header}"
                 f"({index}/{total})\n\n"
             )
 
-        message = f"{prefix}{chunk}"
+        message = prefix + chunk
 
         if len(message) > MAX_MESSAGE_LENGTH:
             raise ValueError(
@@ -384,7 +424,10 @@ async def stop_telegram_bot() -> None:
     logger.info("Telegram bot stopped")
 
 
-async def send_alert_report(report: str) -> None:
+async def send_alert_report(
+    report: str,
+    alerts: list[dict[str, Any]] | None = None,
+) -> None:
     if telegram_bot is None:
         logger.warning(
             "Telegram notification skipped: bot is not running"
@@ -400,7 +443,10 @@ async def send_alert_report(report: str) -> None:
         return
 
     try:
-        messages = _build_messages(report)
+        messages = _build_messages(
+            report,
+            alerts=alerts,
+        )
 
         for message in messages:
             await telegram_bot.send_message(

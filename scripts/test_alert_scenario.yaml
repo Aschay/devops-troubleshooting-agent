@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: image-pull-test1991
+  namespace: agent-test
+  labels:
+    app: image-pull-test1991
+spec:
+  containers:
+    - name: test
+      image: nginx:does-not-exist-agent-test1991
+      imagePullPolicy: Always
