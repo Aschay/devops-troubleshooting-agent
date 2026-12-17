@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_agent.database.models import Incident, IncidentAlert
@@ -22,6 +22,29 @@ class IncidentRepository:
             IncidentAlert,
             fingerprint,
         )
+
+    async def get_alert_context(
+        self,
+        fingerprints: list[str],
+    ) -> dict[str, dict[str, str]]:
+        """Retrieve persisted timing context for the requested alerts."""
+
+        if not fingerprints:
+            return {}
+
+        statement = select(IncidentAlert).where(
+            IncidentAlert.fingerprint.in_(fingerprints)
+        )
+
+        result = await self.session.scalars(statement)
+        associations = result.all()
+
+        return {
+            association.fingerprint: {
+                "starts_at": association.starts_at.isoformat(),
+            }
+            for association in associations
+        }
 
     async def get_incident(
         self,
@@ -142,7 +165,6 @@ class IncidentRepository:
         result = await self.session.execute(
             update(Incident)
             .where(
-                #Incident.status == "open",
                 Incident.investigation_status == "running",
                 Incident.investigation_thread_id.in_(thread_ids),
             )

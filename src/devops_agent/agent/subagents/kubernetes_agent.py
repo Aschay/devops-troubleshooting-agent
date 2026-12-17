@@ -25,6 +25,10 @@ using the available Kubernetes MCP tools and produce an evidence-based diagnosis
 - Distinguish observed facts, interpretations, and hypotheses.
 - Acknowledge uncertainty and unavailable evidence.
 
+## Alert timing
+- Use the supplied starts_at timestamp to correlate Kubernetes events,
+  Pod restarts, and resource changes with the alert.
+
 ## Investigation constraints :
 - All operations must remain read-only.
 - Never modify, create, patch, or delete Kubernetes resources.

@@ -93,14 +93,26 @@ class IncidentService:
 
                     if status == "firing":
                         if association is not None:
-                            repository.update_alert_association(
-                                association,
-                                received_at=received_at,
-                            )
-
                             incident = await repository.get_incident(
                                 association.incident_id
                             )
+
+                            if (
+                                incident is not None
+                                and incident.status == "resolved"
+                            ):
+                                incident = await repository.create_incident()
+
+                                repository.update_alert_association(
+                                    association,
+                                    received_at=received_at,
+                                    incident_id=incident.id,
+                                )
+                            else:
+                                repository.update_alert_association(
+                                    association,
+                                    received_at=received_at,
+                                )
 
                             if (
                                 incident is not None
