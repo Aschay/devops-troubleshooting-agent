@@ -14,7 +14,6 @@ from devops_agent.database.models import (
 
 
 class InvestigationRepository:
-
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
@@ -92,7 +91,7 @@ class InvestigationRepository:
             }
             for item in investigations.values()
         ]
-    
+
     async def get_recovery_attempts(self, thread_id: str) -> int | None:
         statement = select(Investigation.recovery_attempts).where(
             Investigation.thread_id == thread_id,
@@ -101,15 +100,6 @@ class InvestigationRepository:
 
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
-    
-    async def get_recovery_attempts(self, thread_id: str) -> int | None:
-        statement = select(Investigation.recovery_attempts).where(
-            Investigation.thread_id == thread_id,
-            Investigation.status == "running",
-        )
-
-        result = await self.session.execute(statement)
-        return result.scalar_one_or_none()    
 
     async def increment_recovery_attempt(
         self,
