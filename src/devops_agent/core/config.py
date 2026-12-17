@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     # security scanning with LLM guard and other 
     security_scanning_enabled: bool = False
     
+    # Application
+    debug: bool = True
+    reload: bool = True
+    #environment: str = "development"
+    
     
 settings = Settings()
 

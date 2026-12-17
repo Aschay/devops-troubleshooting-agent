@@ -157,6 +157,16 @@ class IncidentService:
 
         return incidents_to_investigate
 
+    async def get_alert_context(
+        self,
+        fingerprints: list[str],
+    ) -> dict[str, dict[str, str]]:
+        """Retrieve persisted alert timing context."""
+
+        async with AsyncSessionFactory() as session:
+            repository = IncidentRepository(session)
+            return await repository.get_alert_context(fingerprints)
+
     async def claim_and_start_investigation(
         self,
         incident_ids: list[UUID],

@@ -7,6 +7,7 @@ from typing import Any
 
 from telegram import Bot, Update
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -57,49 +58,85 @@ BOT_HELP = (
 )
 
 
-async def start_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    if update.effective_message is None:
-        return
+def _telegram_length(text: str) -> int:
+    """Return the message length measured in UTF-16 code units."""
 
-    await update.effective_message.reply_text(
-        BOT_INTRODUCTION,
-        parse_mode=ParseMode.HTML,
-    )
+    return len(text.encode("utf-16-le")) // 2
 
 
-async def help_command(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-) -> None:
-    if update.effective_message is None:
-        return
+def _split_text(text: str, max_length: int) -> list[str]:
+    """Split plain text without exceeding a UTF-16 length limit."""
 
-    await update.effective_message.reply_text(
-        BOT_HELP,
-        parse_mode=ParseMode.HTML,
-    )
+    if max_length <= 0:
+        raise ValueError("max_length must be positive")
+
+    if not text:
+        return [""]
+
+    chunks: list[str] = []
+    current = ""
+
+    # Keep trailing whitespace with each word where possible.
+    for part in re.findall(r"\S+\s*", text):
+        if _telegram_length(part) > max_length:
+            if current:
+                chunks.append(current)
+                current = ""
+
+            piece = ""
+
+            for char in part:
+                if _telegram_length(piece + char) > max_length:
+                    if piece:
+                        chunks.append(piece)
+                    piece = char
+                else:
+                    piece += char
+
+            if piece:
+                current = piece
+
+            continue
+
+        if _telegram_length(current + part) <= max_length:
+            current += part
+        else:
+            if current:
+                chunks.append(current)
+            current = part
+
+    if current:
+        chunks.append(current)
+
+    return chunks
 
 
 def _format_inline(text: str) -> str:
     """Escape text and convert supported Markdown to Telegram HTML."""
 
-    escaped = html.escape(text, quote=False)
+    code_spans: list[str] = []
 
+    def protect_code(match: re.Match[str]) -> str:
+        code_spans.append(match.group(1))
+        return f"\x00CODE{len(code_spans) - 1}\x00"
+
+    # Protect inline code before applying any other Markdown formatting.
+    protected = re.sub(
+        r"`([^`\n]+)`",
+        protect_code,
+        text,
+    )
+
+    escaped = html.escape(protected, quote=False)
+
+    # The URL is already HTML-escaped above. Escape quotes for the href
+    # attribute without escaping existing entities a second time.
     escaped = re.sub(
         r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
         lambda match: (
-            f'<a href="{html.escape(match.group(2), quote=True)}">'
+            f'<a href="{match.group(2).replace(chr(34), "&quot;")}">'
             f"{match.group(1)}</a>"
         ),
-        escaped,
-    )
-
-    escaped = re.sub(
-        r"`([^`]+)`",
-        r"<code>\1</code>",
         escaped,
     )
 
@@ -114,6 +151,14 @@ def _format_inline(text: str) -> str:
         r"<i>\1</i>",
         escaped,
     )
+
+    # Restore code spans with their contents escaped independently.
+    for index, code in enumerate(code_spans):
+        placeholder = f"\x00CODE{index}\x00"
+        escaped = escaped.replace(
+            placeholder,
+            f"<code>{html.escape(code, quote=False)}</code>",
+        )
 
     return escaped
 
@@ -138,6 +183,24 @@ def _format_line(line: str) -> str:
         line = f"{numbered.group(1)} {numbered.group(2)}"
 
     return _format_inline(line)
+
+
+def _format_line_bounded(line: str, max_length: int) -> list[str]:
+    """Format a line, falling back to escaped plain text if it is too long."""
+
+    formatted = _format_line(line)
+
+    if _telegram_length(formatted) <= max_length:
+        return [formatted]
+
+    logger.warning(
+        "Report line exceeds the Telegram chunk limit; splitting as plain text"
+    )
+
+    return [
+        html.escape(part, quote=False)
+        for part in _split_text(line, max_length)
+    ]
 
 
 def _build_alert_metadata(
@@ -228,21 +291,40 @@ def _is_duplicate_report_heading(line: str) -> bool:
     }
 
 
-def _format_report(report: str) -> list[str]:
-    """Convert report Markdown into Telegram HTML fragments."""
+def _format_code_block(code: str, max_length: int) -> list[str]:
+    """Split a code block into independently valid Telegram pre blocks."""
+
+    # Account for the opening and closing <pre> tags.
+    wrapper_length = _telegram_length("<pre></pre>")
+    content_limit = max_length - wrapper_length
+
+    if content_limit <= 0:
+        raise ValueError("Telegram message limit is too small for a code block")
+
+    fragments = _split_text(code, content_limit)
+
+    return [
+        f"<pre>{html.escape(fragment, quote=False)}</pre>"
+        for fragment in fragments
+    ]
+
+
+def _format_report(report: str, max_block_length: int) -> list[str]:
+    """Convert report Markdown into bounded Telegram HTML fragments."""
 
     blocks: list[str] = []
     code_lines: list[str] = []
     in_code_block = False
 
+    def append_code_block() -> None:
+        code = "\n".join(code_lines)
+        blocks.extend(_format_code_block(code, max_block_length))
+        code_lines.clear()
+
     for line in report.splitlines():
         if line.strip().startswith("```"):
             if in_code_block:
-                code = "\n".join(code_lines)
-                blocks.append(
-                    f"<pre>{html.escape(code, quote=False)}</pre>"
-                )
-                code_lines.clear()
+                append_code_block()
                 in_code_block = False
             else:
                 in_code_block = True
@@ -260,13 +342,12 @@ def _format_report(report: str) -> list[str]:
             blocks.append("")
             continue
 
-        blocks.append(_format_line(line))
-
-    if in_code_block and code_lines:
-        code = "\n".join(code_lines)
-        blocks.append(
-            f"<pre>{html.escape(code, quote=False)}</pre>"
+        blocks.extend(
+            _format_line_bounded(line, max_block_length)
         )
+
+    if in_code_block:
+        append_code_block()
 
     return blocks
 
@@ -298,19 +379,26 @@ def _build_messages(
         "<i>Incident Investigation Report — continued</i>\n\n"
     )
 
-    metadata_blocks = [
-        _format_line(line)
-        for line in _build_alert_metadata(alerts)
-    ]
-
-    report_blocks = _format_report(report)
-
-    blocks = metadata_blocks + report_blocks
-
-    content_budget = MAX_MESSAGE_LENGTH - max(
-        len(header),
-        len(continuation_header) + 20,
+    # Reserve room for the continuation counter as well as its header.
+    prefix_length = max(
+        _telegram_length(header),
+        _telegram_length(continuation_header) + 32,
     )
+
+    content_budget = MAX_MESSAGE_LENGTH - prefix_length
+
+    if content_budget <= 0:
+        raise ValueError("Telegram message limit is too small for the header")
+
+    metadata_blocks: list[str] = []
+
+    for line in _build_alert_metadata(alerts):
+        metadata_blocks.extend(
+            _format_line_bounded(line, content_budget)
+        )
+
+    report_blocks = _format_report(report, content_budget)
+    blocks = metadata_blocks + report_blocks
 
     chunks: list[str] = []
     current = ""
@@ -318,7 +406,7 @@ def _build_messages(
     for block in blocks:
         candidate = f"{current}\n{block}" if current else block
 
-        if len(candidate) <= content_budget:
+        if _telegram_length(candidate) <= content_budget:
             current = candidate
             continue
 
@@ -327,9 +415,10 @@ def _build_messages(
 
         current = block
 
-        if len(current) > content_budget:
+        # All individual blocks should already have been split.
+        if _telegram_length(current) > content_budget:
             raise ValueError(
-                "A formatted report segment exceeds the Telegram message limit."
+                "A report segment still exceeds the Telegram message limit"
             )
 
     if current:
@@ -352,14 +441,68 @@ def _build_messages(
 
         message = prefix + chunk
 
-        if len(message) > MAX_MESSAGE_LENGTH:
+        if _telegram_length(message) > MAX_MESSAGE_LENGTH:
             raise ValueError(
-                "Formatted Telegram message exceeds the configured limit."
+                "Formatted Telegram message exceeds the configured limit"
             )
 
         messages.append(message)
 
     return messages
+
+
+def _html_to_plain_text(message: str) -> str:
+    """Convert generated Telegram HTML into a plain-text fallback."""
+
+    plain_text = re.sub(r"<[^>]+>", "", message)
+    return html.unescape(plain_text)
+
+
+def _is_html_parse_error(error: BadRequest) -> bool:
+    """Check whether Telegram rejected the message because of HTML parsing."""
+
+    message = str(error).casefold()
+
+    parse_error_indicators = (
+        "can't parse entities",
+        "cannot parse entities",
+        "can't find end of the entity",
+        "unsupported start tag",
+        "unsupported end tag",
+        "mismatched tag",
+        "unexpected end tag",
+    )
+
+    return any(
+        indicator in message
+        for indicator in parse_error_indicators
+    )
+
+
+async def start_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    if update.effective_message is None:
+        return
+
+    await update.effective_message.reply_text(
+        BOT_INTRODUCTION,
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def help_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    if update.effective_message is None:
+        return
+
+    await update.effective_message.reply_text(
+        BOT_HELP,
+        parse_mode=ParseMode.HTML,
+    )
 
 
 async def start_telegram_bot() -> None:
@@ -424,7 +567,6 @@ async def stop_telegram_bot() -> None:
     logger.info("Telegram bot stopped")
 
 
-
 async def send_alert_report(
     report: str,
     alerts: list[dict[str, Any]] | None = None,
@@ -442,12 +584,31 @@ async def send_alert_report(
         alerts=alerts,
     )
 
-    for message in messages:
-        await telegram_bot.send_message(
-            chat_id=chat_id,
-            text=message,
-            parse_mode=ParseMode.HTML,
-        )
+    for index, message in enumerate(messages, start=1):
+        try:
+            await telegram_bot.send_message(
+                chat_id=chat_id,
+                text=message,
+                parse_mode=ParseMode.HTML,
+            )
+
+        except BadRequest as error:
+            if not _is_html_parse_error(error):
+                raise
+
+            logger.warning(
+                "Telegram rejected HTML in report chunk %d/%d; "
+                "retrying this chunk as plain text",
+                index,
+                len(messages),
+            )
+
+            # Retry only the current chunk. Previously delivered chunks
+            # are not resent during this send attempt.
+            await telegram_bot.send_message(
+                chat_id=chat_id,
+                text=_html_to_plain_text(message),
+            )
 
     logger.info(
         "Alert investigation report sent to Telegram (%d message(s))",

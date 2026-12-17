@@ -1,4 +1,5 @@
 
+import asyncio
 import json
 import logging
 import operator
@@ -45,6 +46,11 @@ Investigation:
 - Use focused resources and time ranges; avoid duplicate or broad queries.
 - Invoke another specialist only to resolve an open question.
 - Stop once evidence is sufficient.
+
+Alert timing context:
+- Pass relevant alert fingerprints to specialists using alert_fingerprints.
+- Specialists receive the persisted starts_at timestamps for those fingerprints.
+- Never invent fingerprints or timestamps.
 
 Specialist failures:
 - A result with status "failed" means that evidence source is unavailable, not a finding.
@@ -108,8 +114,32 @@ Formatting: Telegram-friendly, concise, never use tables.
 """
 
 
+# Successfully initialized specialist agents are cached here.
+_agents = {}
+
+# Separate locks prevent duplicate initialization of the same specialist.
+_agent_locks = {}
+
+
+async def get_agent(name: str, factory):
+    """Return a cached specialist agent or initialize it on first use."""
+
+    if name in _agents:
+        return _agents[name]
+
+    lock = _agent_locks.setdefault(name, asyncio.Lock())
+
+    async with lock:
+        if name not in _agents:
+            # Cache only after successful initialization.
+            # A failure propagates and the next request can retry.
+            _agents[name] = await factory()
+
+    return _agents[name]
+
+
 class CoordinatorState(AgentState):
-    """Checkpointed state for specialist failure tracking."""
+    """Checkpointed state for specialist execution and alert context."""
 
     failed_specialists: NotRequired[
         Annotated[list[str], operator.add]
@@ -118,6 +148,8 @@ class CoordinatorState(AgentState):
     specialist_failures: NotRequired[
         Annotated[list[dict[str, str]], operator.add]
     ]
+
+    alert_context: NotRequired[dict[str, dict[str, str]]]
 
 
 def _extract_agent_response(response: dict) -> str:
@@ -134,6 +166,37 @@ def _extract_agent_response(response: dict) -> str:
         )
 
     return str(content)
+
+
+def _build_specialist_incident(
+    incident: str,
+    alert_fingerprints: list[str],
+    alert_context: dict[str, dict[str, str]],
+) -> str:
+    """Inject persisted timestamps for the selected alerts."""
+
+    lines = [
+        "Persisted alert timing context:",
+        "Use these timestamps as the authoritative alert start times.",
+    ]
+
+    for fingerprint in dict.fromkeys(alert_fingerprints):
+        context = alert_context.get(fingerprint)
+        starts_at = context.get("starts_at") if context else None
+
+        if starts_at:
+            lines.append(
+                f"- fingerprint: {fingerprint}; starts_at: {starts_at}"
+            )
+        else:
+            lines.append(
+                f"- fingerprint: {fingerprint}; starts_at: unavailable"
+            )
+
+    if not alert_fingerprints:
+        lines.append("- No alert fingerprints supplied; timing unavailable.")
+
+    return f"{incident}\n\n" + "\n".join(lines)
 
 
 def _failure_result(
@@ -198,12 +261,12 @@ def _skipped_result(specialist: str) -> str:
 
 async def _run_specialist(
     name: str,
-    agent,
+    factory,
     incident: str,
+    alert_fingerprints: list[str],
     runtime: ToolRuntime[None, CoordinatorState],
-    initialization_error: Exception | None = None,
 ) -> str | Command:
-    """Run a specialist without propagating its execution failure."""
+    """Initialize and run a specialist, recording execution failures."""
 
     failed_specialists = runtime.state.get(
         "failed_specialists",
@@ -217,42 +280,21 @@ async def _run_specialist(
         )
         return _skipped_result(name)
 
-    if initialization_error is not None:
-        logger.error(
-            "%s specialist was unavailable during initialization",
-            name,
-            exc_info=(
-                type(initialization_error),
-                initialization_error,
-                initialization_error.__traceback__,
-            ),
-        )
-
-        return _failure_result(
-            name,
-            type(initialization_error).__name__,
-            runtime,
-        )
-
-    if agent is None:
-        logger.error(
-            "%s specialist agent is unavailable",
-            name,
-        )
-
-        return _failure_result(
-            name,
-            "AgentUnavailable",
-            runtime,
-        )
-
     try:
+        agent = await get_agent(name, factory)
+
+        specialist_incident = _build_specialist_incident(
+            incident=incident,
+            alert_fingerprints=alert_fingerprints,
+            alert_context=runtime.state.get("alert_context", {}),
+        )
+
         response = await agent.ainvoke(
             {
                 "messages": [
                     {
                         "role": "user",
-                        "content": incident,
+                        "content": specialist_incident,
                     }
                 ]
             }
@@ -270,7 +312,7 @@ async def _run_specialist(
 
     except Exception as exc:
         logger.exception(
-            "%s specialist execution failed",
+            "%s specialist initialization or execution failed",
             name,
         )
 
@@ -281,81 +323,55 @@ async def _run_specialist(
         )
 
 
-async def _initialize_specialist(name: str, factory):
-    """Initialize a specialist without preventing coordinator startup."""
-
-    try:
-        return await factory(), None
-
-    except Exception as exc:
-        logger.exception(
-            "%s specialist initialization failed",
-            name,
-        )
-        return None, exc
-
-
 async def create_coordinator_agent(checkpointer):
-    """Create the coordinator and its specialist investigation tools."""
-
-    prometheus_agent, prometheus_error = await _initialize_specialist(
-        "Prometheus",
-        create_prometheus_agent,
-    )
-
-    loki_agent, loki_error = await _initialize_specialist(
-        "Loki",
-        create_loki_agent,
-    )
-
-    kubernetes_agent, kubernetes_error = await _initialize_specialist(
-        "Kubernetes",
-        create_kubernetes_agent,
-    )
+    """Create the coordinator without initializing specialists at startup."""
 
     @tool
     async def investigate_prometheus(
         incident: str,
+        alert_fingerprints: list[str],
         runtime: ToolRuntime[None, CoordinatorState],
     ) -> str | Command:
         """Investigate relevant metrics and performance trends."""
 
         return await _run_specialist(
             "Prometheus",
-            prometheus_agent,
+            create_prometheus_agent,
             incident,
+            alert_fingerprints,
             runtime,
-            prometheus_error,
         )
 
     @tool
     async def investigate_loki(
         incident: str,
+        alert_fingerprints: list[str],
         runtime: ToolRuntime[None, CoordinatorState],
     ) -> str | Command:
         """Investigate relevant application and infrastructure logs."""
 
         return await _run_specialist(
             "Loki",
-            loki_agent,
+            create_loki_agent,
             incident,
+            alert_fingerprints,
             runtime,
-            loki_error,
         )
 
     @tool
     async def investigate_kubernetes(
         incident: str,
+        alert_fingerprints: list[str],
         runtime: ToolRuntime[None, CoordinatorState],
     ) -> str | Command:
         """Investigate relevant Kubernetes resources and events."""
 
         return await _run_specialist(
             "Kubernetes",
-            kubernetes_agent,
+            create_kubernetes_agent,
             incident,
+            alert_fingerprints,
             runtime,
-            kubernetes_error,
         )
 
     return create_agent(

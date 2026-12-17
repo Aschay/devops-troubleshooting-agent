@@ -19,7 +19,7 @@ from devops_agent.services.notification_dispatcher import (
     NotificationDispatcher,
 )
 
-
+from devops_agent.core.config import settings
 logger = logging.getLogger(__name__)
 
 
@@ -81,7 +81,7 @@ def main() -> None:
         "devops_agent.main:app",
         host="0.0.0.0",
         port=8888,
-        reload=True,
+        reload=settings.reload,
     )
 
 

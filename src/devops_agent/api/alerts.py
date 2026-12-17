@@ -287,6 +287,16 @@ async def _investigate_alerts(
     incident_message = _build_incident_message(alerts, webhook)
 
     try:
+        fingerprints = [
+            alert["fingerprint"]
+            for alert in alerts
+            if isinstance(alert.get("fingerprint"), str)
+        ]
+
+        alert_context = await incident_service.get_alert_context(
+            fingerprints
+        )
+
         response = await coordinator.ainvoke(
             {
                 "messages": [
@@ -294,7 +304,8 @@ async def _investigate_alerts(
                         "role": "user",
                         "content": incident_message,
                     }
-                ]
+                ],
+                "alert_context": alert_context,
             },
             config={
                 "configurable": {
@@ -412,8 +423,6 @@ async def recover_running_investigations(
             checkpoint_tuple = await checkpointer.aget_tuple(config)
 
             if checkpoint_tuple is None:
-                # Rebuild and validate the original input before consuming
-                # a recovery attempt.
                 try:
                     webhook, alerts = _get_recovery_alerts(
                         alertmanager_payload,
@@ -430,6 +439,11 @@ async def recover_running_investigations(
                         alerts,
                         webhook,
                     )
+
+                    alert_context = await incident_service.get_alert_context(
+                        fingerprints
+                    )
+
                 except Exception as exc:
                     logger.error(
                         "Cannot reconstruct investigation input; marking "
@@ -470,7 +484,8 @@ async def recover_running_investigations(
                                 "role": "user",
                                 "content": incident_message,
                             }
-                        ]
+                        ],
+                        "alert_context": alert_context,
                     },
                     config=config,
                 )
@@ -486,6 +501,10 @@ async def recover_running_investigations(
                     )
 
                 if snapshot.next:
+                    alert_context = await incident_service.get_alert_context(
+                        fingerprints
+                    )
+
                     recovery_attempt = (
                         await incident_service.reserve_investigation_recovery(
                             thread_id,
@@ -506,6 +525,11 @@ async def recover_running_investigations(
                         snapshot.next,
                     )
 
+                    await coordinator.aupdate_state(
+                        config,
+                        {"alert_context": alert_context},
+                    )
+
                     await coordinator.ainvoke(
                         None,
                         config=config,
@@ -520,8 +544,6 @@ async def recover_running_investigations(
                         )
 
                 else:
-                    # The graph has completed. Validate its report before
-                    # reserving an attempt for DB finalization.
                     _extract_final_report(snapshot.values)
 
                     recovery_attempt = (
