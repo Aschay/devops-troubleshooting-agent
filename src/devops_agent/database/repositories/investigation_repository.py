@@ -151,8 +151,8 @@ class InvestigationRepository:
         report: str,
         evidence: dict[str, Any] | None = None,
         specialist_failures: dict[str, Any] | None = None,
-    ) -> None:
-        await self.session.execute(
+    ) -> UUID | None:
+        result = await self.session.execute(
             update(Investigation)
             .where(
                 Investigation.thread_id == thread_id,
@@ -166,7 +166,10 @@ class InvestigationRepository:
                 completed_at=datetime.now(timezone.utc),
                 error=None,
             )
+            .returning(Investigation.id)
         )
+
+        return result.scalar_one_or_none()
 
     async def fail_investigation(
         self,

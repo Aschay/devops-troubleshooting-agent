@@ -11,6 +11,9 @@ from devops_agent.database.repositories.incident_repository import (
 from devops_agent.database.repositories.investigation_repository import (
     InvestigationRepository,
 )
+from devops_agent.database.repositories.notification_repository import (
+    NotificationRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,12 +206,7 @@ class IncidentService:
         thread_id: str,
         incident_ids: list[UUID],
     ) -> int | None:
-        """
-        Atomically reserve one recovery attempt.
-
-        If the maximum has already been reached, mark the investigation
-        and its associated running incidents as failed.
-        """
+        """Atomically reserve one recovery attempt."""
 
         async with AsyncSessionFactory() as session:
             async with session.begin():
@@ -258,13 +256,31 @@ class IncidentService:
         report: str,
         evidence: dict[str, Any] | None = None,
         specialist_failures: dict[str, Any] | None = None,
-    ) -> None:
-        """Persist investigation completion and its incident states."""
+    ) -> bool:
+        """Complete investigation and create its notification atomically."""
 
         async with AsyncSessionFactory() as session:
             async with session.begin():
-                incident_repository = IncidentRepository(session)
                 investigation_repository = InvestigationRepository(session)
+                incident_repository = IncidentRepository(session)
+                notification_repository = NotificationRepository(session)
+
+                investigation_id = (
+                    await investigation_repository.complete_investigation(
+                        thread_id=thread_id,
+                        report=report,
+                        evidence=evidence,
+                        specialist_failures=specialist_failures,
+                    )
+                )
+
+                if investigation_id is None:
+                    logger.info(
+                        "Investigation was already finalized; "
+                        "no notification created: thread_id=%s",
+                        thread_id,
+                    )
+                    return False
 
                 await incident_repository.update_investigation_status(
                     incident_ids=incident_ids,
@@ -273,12 +289,11 @@ class IncidentService:
                     last_investigated_at=datetime.now(timezone.utc),
                 )
 
-                await investigation_repository.complete_investigation(
-                    thread_id=thread_id,
-                    report=report,
-                    evidence=evidence,
-                    specialist_failures=specialist_failures,
+                await notification_repository.create_notification(
+                    investigation_id=investigation_id,
                 )
+
+                return True
 
     async def fail_investigation(
         self,

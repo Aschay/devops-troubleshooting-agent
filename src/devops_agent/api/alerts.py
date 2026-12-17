@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 
 from devops_agent.core.config import settings
 from devops_agent.database.services.incident_service import IncidentService
-from devops_agent.integrations.telegram_bot import send_alert_report
 from devops_agent.services.investigation_sanitizer import (
     sanitize_investigation_output,
     validate_and_sanitize_failure,
@@ -172,9 +171,12 @@ async def _finalize_investigation(
     """
     Sanitize and persist a completed coordinator result.
 
+    Investigation completion, incident updates, and notification creation
+    are committed together by IncidentService.
+
     Database persistence errors propagate to the caller. The caller must
-    leave the investigation running so recovery can retry finalization
-    from the completed LangGraph checkpoint.
+    leave the investigation recoverable from its completed LangGraph
+    checkpoint.
     """
 
     final_message = _extract_final_report(response)
@@ -194,7 +196,7 @@ async def _finalize_investigation(
         specialist_failures=specialist_failures,
     )
 
-    await incident_service.complete_investigation(
+    completed = await incident_service.complete_investigation(
         incident_ids,
         thread_id,
         report=sanitized_report,
@@ -202,36 +204,22 @@ async def _finalize_investigation(
         specialist_failures=sanitized_failures,
     )
 
-    logger.info(
-        "Investigation completed and persisted: "
-        "incidents=%s thread=%s specialist_failures=%s",
-        incident_ids,
-        thread_id,
-        list(sanitized_failures),
-    )
+    if completed:
+        logger.info(
+            "Investigation completed and notification recorded: "
+            "incidents=%s thread=%s specialist_failures=%s",
+            incident_ids,
+            thread_id,
+            list(sanitized_failures),
+        )
+    else:
+        logger.info(
+            "Investigation was already finalized: incidents=%s thread=%s",
+            incident_ids,
+            thread_id,
+        )
 
     return sanitized_report
-
-
-async def _send_telegram_report(
-    report: str,
-    alerts: list[dict[str, Any]],
-    thread_id: str,
-) -> None:
-    """Send a finalized report without changing investigation status."""
-
-    try:
-        await send_alert_report(
-            report,
-            alerts=alerts,
-        )
-    except Exception as exc:
-        logger.error(
-            "Failed to send investigation report to Telegram: "
-            "thread_id=%s error_type=%s",
-            thread_id,
-            type(exc).__name__,
-        )
 
 
 async def _record_investigation_failure(
@@ -331,7 +319,7 @@ async def _investigate_alerts(
         return
 
     try:
-        sanitized_report = await _finalize_investigation(
+        await _finalize_investigation(
             response,
             incident_ids,
             thread_id,
@@ -345,12 +333,6 @@ async def _investigate_alerts(
             type(exc).__name__,
         )
         return
-
-    await _send_telegram_report(
-        sanitized_report,
-        alerts,
-        thread_id,
-    )
 
 
 def _get_recovery_alerts(
@@ -425,16 +407,13 @@ async def recover_running_investigations(
         }
 
         recovery_attempt: int | None = None
-        alerts: list[dict[str, Any]] = []
 
         try:
             checkpoint_tuple = await checkpointer.aget_tuple(config)
 
             if checkpoint_tuple is None:
                 # Rebuild and validate the original input before consuming
-                # a recovery attempt. Invalid saved input cannot be recovered,
-                # so fail the investigation instead of leaving it running
-                # indefinitely across restarts.
+                # a recovery attempt.
                 try:
                     webhook, alerts = _get_recovery_alerts(
                         alertmanager_payload,
@@ -507,7 +486,6 @@ async def recover_running_investigations(
                     )
 
                 if snapshot.next:
-                    # Reserve immediately before resuming the graph.
                     recovery_attempt = (
                         await incident_service.reserve_investigation_recovery(
                             thread_id,
@@ -560,16 +538,7 @@ async def recover_running_investigations(
 
                 response = snapshot.values
 
-                # Payload is optional when a valid checkpoint exists.
-                try:
-                    _, alerts = _get_recovery_alerts(
-                        alertmanager_payload,
-                        fingerprints,
-                    )
-                except Exception:
-                    alerts = []
-
-            sanitized_report = await _finalize_investigation(
+            await _finalize_investigation(
                 response,
                 incident_ids,
                 thread_id,
@@ -582,12 +551,6 @@ async def recover_running_investigations(
                 "thread_id=%s attempt=%d",
                 thread_id,
                 recovery_attempt,
-            )
-
-            await _send_telegram_report(
-                sanitized_report,
-                alerts,
-                thread_id,
             )
 
         except Exception as exc:
