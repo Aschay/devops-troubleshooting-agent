@@ -14,6 +14,8 @@ from devops_agent.database.repositories.investigation_repository import (
 
 logger = logging.getLogger(__name__)
 
+MAX_RECOVERY_ATTEMPTS = 2
+
 
 def parse_alert_starts_at(value: Any) -> datetime | None:
     """Parse an Alertmanager startsAt value and normalize it to UTC."""
@@ -62,8 +64,6 @@ class IncidentService:
 
             current = parsed_alerts.get(fingerprint)
 
-            # If the same fingerprint appears more than once in this batch,
-            # a resolved event takes precedence over a firing event.
             if current is None or (
                 current[0] == "firing" and status == "resolved"
             ):
@@ -146,6 +146,7 @@ class IncidentService:
         self,
         incident_ids: list[UUID],
         thread_id: str,
+        alertmanager_payload: dict[str, Any],
     ) -> list[UUID]:
         """Atomically claim incidents and create their investigation."""
 
@@ -168,33 +169,87 @@ class IncidentService:
                 await investigation_repository.create_investigation(
                     claimed_ids,
                     thread_id,
+                    alertmanager_payload,
                 )
 
                 return claimed_ids
 
-    async def recover_stale_investigations(
+    async def prepare_investigation_recovery(
         self,
-        stale_after_minutes: int = 30,
-    ) -> int:
-        """Mark stale investigations and their owned incidents as failed."""
+    ) -> list[dict[str, Any]]:
+        """Retrieve running investigations without reserving attempts."""
+
+        async with AsyncSessionFactory() as session:
+            investigation_repository = InvestigationRepository(session)
+
+            running_investigations = (
+                await investigation_repository.get_running_investigations()
+            )
+
+            return [
+                {
+                    "thread_id": item["investigation"].thread_id,
+                    "incident_ids": item["incident_ids"],
+                    "fingerprints": item["fingerprints"],
+                    "alertmanager_payload": (
+                        item["investigation"].alertmanager_payload
+                    ),
+                }
+                for item in running_investigations
+            ]
+
+    async def reserve_investigation_recovery(
+        self,
+        thread_id: str,
+        incident_ids: list[UUID],
+    ) -> int | None:
+        """
+        Atomically reserve one recovery attempt.
+
+        If the maximum has already been reached, mark the investigation
+        and its associated running incidents as failed.
+        """
 
         async with AsyncSessionFactory() as session:
             async with session.begin():
                 incident_repository = IncidentRepository(session)
                 investigation_repository = InvestigationRepository(session)
 
-                stale_thread_ids = (
-                    await investigation_repository.recover_stale_investigations(
-                        stale_after_minutes
+                attempt = await investigation_repository.increment_recovery_attempt(
+                    thread_id=thread_id,
+                    max_attempts=MAX_RECOVERY_ATTEMPTS,
+                )
+
+                if attempt is not None:
+                    logger.info(
+                        "Reserved investigation recovery: "
+                        "thread_id=%s attempt=%d/%d",
+                        thread_id,
+                        attempt,
+                        MAX_RECOVERY_ATTEMPTS,
                     )
+                    return attempt
+
+                failed = await investigation_repository.fail_exhausted_recovery(
+                    thread_id=thread_id,
+                    max_attempts=MAX_RECOVERY_ATTEMPTS,
                 )
 
-                if not stale_thread_ids:
-                    return 0
+                if failed:
+                    await incident_repository.update_investigation_status(
+                        incident_ids=incident_ids,
+                        thread_id=thread_id,
+                        status="failed",
+                    )
 
-                return await incident_repository.fail_stale_incident_investigations(
-                    stale_thread_ids
-                )
+                    logger.error(
+                        "Investigation recovery limit exhausted: "
+                        "thread_id=%s attempts=%d",
+                        thread_id,
+                        MAX_RECOVERY_ATTEMPTS,
+                    )
+
+                return None
 
     async def complete_investigation(
         self,

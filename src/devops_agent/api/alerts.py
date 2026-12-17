@@ -16,7 +16,6 @@ from fastapi import (
 from pydantic import BaseModel, Field
 
 from devops_agent.core.config import settings
-from devops_agent.agent.coordinator_agent import specialist_execution_context
 from devops_agent.database.services.incident_service import IncidentService
 from devops_agent.integrations.telegram_bot import send_alert_report
 from devops_agent.services.investigation_sanitizer import (
@@ -109,6 +108,180 @@ def _extract_tool_evidence(response: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _extract_specialist_failures(
+    response: dict[str, Any] | None,
+) -> dict[str, dict[str, str]]:
+    """Convert checkpointed specialist failure state to report format."""
+
+    if not isinstance(response, dict):
+        return {}
+
+    failures = response.get("specialist_failures", [])
+
+    if not isinstance(failures, list):
+        return {}
+
+    result: dict[str, dict[str, str]] = {}
+
+    for failure in failures:
+        if not isinstance(failure, dict):
+            continue
+
+        specialist = failure.get("specialist")
+        error_type = failure.get("error_type")
+        message = failure.get("message")
+
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (specialist, error_type)
+        ):
+            continue
+
+        if not isinstance(message, str):
+            message = "Specialist execution failed."
+
+        result[specialist] = {
+            "error_type": error_type,
+            "message": message,
+        }
+
+    return result
+
+
+def _extract_final_report(response: dict[str, Any]) -> str:
+    """Extract the final coordinator message from graph state."""
+
+    messages = response.get("messages")
+
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("Coordinator state contains no messages.")
+
+    content = getattr(messages[-1], "content", None)
+
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Coordinator state contains no final text report.")
+
+    return content
+
+
+async def _finalize_investigation(
+    response: dict[str, Any],
+    incident_ids: list[UUID],
+    thread_id: str,
+) -> str:
+    """
+    Sanitize and persist a completed coordinator result.
+
+    Database persistence errors propagate to the caller. The caller must
+    leave the investigation running so recovery can retry finalization
+    from the completed LangGraph checkpoint.
+    """
+
+    final_message = _extract_final_report(response)
+
+    evidence = _extract_tool_evidence(response)
+    specialist_failures = _extract_specialist_failures(response)
+
+    evidence["specialist_failures"] = specialist_failures
+
+    (
+        sanitized_report,
+        sanitized_evidence,
+        sanitized_failures,
+    ) = sanitize_investigation_output(
+        report=final_message,
+        evidence=evidence,
+        specialist_failures=specialist_failures,
+    )
+
+    await incident_service.complete_investigation(
+        incident_ids,
+        thread_id,
+        report=sanitized_report,
+        evidence=sanitized_evidence,
+        specialist_failures=sanitized_failures,
+    )
+
+    logger.info(
+        "Investigation completed and persisted: "
+        "incidents=%s thread=%s specialist_failures=%s",
+        incident_ids,
+        thread_id,
+        list(sanitized_failures),
+    )
+
+    return sanitized_report
+
+
+async def _send_telegram_report(
+    report: str,
+    alerts: list[dict[str, Any]],
+    thread_id: str,
+) -> None:
+    """Send a finalized report without changing investigation status."""
+
+    try:
+        await send_alert_report(
+            report,
+            alerts=alerts,
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to send investigation report to Telegram: "
+            "thread_id=%s error_type=%s",
+            thread_id,
+            type(exc).__name__,
+        )
+
+
+async def _record_investigation_failure(
+    incident_ids: list[UUID],
+    thread_id: str,
+    exc: Exception,
+    response: dict[str, Any] | None = None,
+) -> None:
+    """Sanitize and persist an investigation execution failure."""
+
+    raw_failures = _extract_specialist_failures(response)
+
+    try:
+        sanitized_error, sanitized_failures = (
+            validate_and_sanitize_failure(
+                error=str(exc),
+                specialist_failures=raw_failures,
+            )
+        )
+    except Exception as validation_exc:
+        logger.error(
+            "Investigation failure output validation failed: "
+            "incidents=%s thread=%s error_type=%s",
+            incident_ids,
+            thread_id,
+            type(validation_exc).__name__,
+        )
+
+        sanitized_error = (
+            "Investigation failed; failure details could not be safely validated."
+        )
+        sanitized_failures = {}
+
+    try:
+        await incident_service.fail_investigation(
+            incident_ids,
+            thread_id,
+            error=sanitized_error,
+            specialist_failures=sanitized_failures,
+        )
+    except Exception as persistence_exc:
+        logger.error(
+            "Failed to persist investigation failure: "
+            "incidents=%s thread=%s error_type=%s",
+            incident_ids,
+            thread_id,
+            type(persistence_exc).__name__,
+        )
+
+
 async def _investigate_alerts(
     alerts: list[dict[str, Any]],
     webhook: AlertmanagerWebhook,
@@ -123,125 +296,301 @@ async def _investigate_alerts(
         thread_id,
     )
 
-    specialist_state = None
+    incident_message = _build_incident_message(alerts, webhook)
 
     try:
-        incident_message = _build_incident_message(alerts, webhook)
-
-        with specialist_execution_context() as specialist_state:
-            response = await coordinator.ainvoke(
-                {
-                    "messages": [
-                        {"role": "user", "content": incident_message}
-                    ]
-                },
-                config={
-                    "configurable": {
-                        "thread_id": thread_id,
+        response = await coordinator.ainvoke(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": incident_message,
                     }
-                },
-            )
-
-        final_message = response["messages"][-1].content
-        evidence = _extract_tool_evidence(response)
-
-        specialist_failures = (
-            specialist_state.specialist_failures
-            if specialist_state is not None
-            else {}
+                ]
+            },
+            config={
+                "configurable": {
+                    "thread_id": thread_id,
+                }
+            },
         )
-
-        evidence["specialist_failures"] = specialist_failures
-
-        (
-            sanitized_report,
-            sanitized_evidence,
-            sanitized_failures,
-        ) = sanitize_investigation_output(
-            report=final_message,
-            evidence=evidence,
-            specialist_failures=specialist_failures,
-        )
-
-        await incident_service.complete_investigation(
-            incident_ids,
-            thread_id,
-            report=sanitized_report,
-            evidence=sanitized_evidence,
-            specialist_failures=sanitized_failures,
-        )
-
-        logger.info(
-            "Grouped investigation completed and persisted: "
-            "incidents=%s thread=%s specialist_failures=%s",
-            incident_ids,
-            thread_id,
-            list(sanitized_failures),
-        )
-
     except Exception as exc:
         logger.error(
-            "Grouped investigation failed: incidents=%s thread=%s error_type=%s",
+            "Grouped investigation execution failed: "
+            "incidents=%s thread=%s error_type=%s",
             incident_ids,
             thread_id,
             type(exc).__name__,
         )
 
-        raw_failures = (
-            specialist_state.specialist_failures
-            if specialist_state is not None
-            else {}
+        await _record_investigation_failure(
+            incident_ids,
+            thread_id,
+            exc,
         )
-
-        try:
-            sanitized_error, sanitized_failures = (
-                validate_and_sanitize_failure(
-                    error=str(exc),
-                    specialist_failures=raw_failures,
-                )
-            )
-        except Exception as validation_exc:
-            logger.error(
-                "Investigation failure output validation failed: "
-                "incidents=%s thread=%s error_type=%s",
-                incident_ids,
-                thread_id,
-                type(validation_exc).__name__,
-            )
-
-            sanitized_error = (
-                "Investigation failed; failure details could not be safely validated."
-            )
-            sanitized_failures = {}
-
-        try:
-            await incident_service.fail_investigation(
-                incident_ids,
-                thread_id,
-                error=sanitized_error,
-                specialist_failures=sanitized_failures,
-            )
-        except Exception as persistence_exc:
-            logger.error(
-                "Failed to persist investigation failure: "
-                "incidents=%s thread=%s error_type=%s",
-                incident_ids,
-                thread_id,
-                type(persistence_exc).__name__,
-            )
-
         return
 
     try:
-        await send_alert_report(
-            sanitized_report,
-            alerts=alerts,
+        sanitized_report = await _finalize_investigation(
+            response,
+            incident_ids,
+            thread_id,
         )
     except Exception as exc:
-        logger.error(
-            "Failed to send investigation report to Telegram: error_type=%s",
+        logger.exception(
+            "Investigation result finalization failed; leaving it running "
+            "for recovery: incidents=%s thread=%s error_type=%s",
+            incident_ids,
+            thread_id,
             type(exc).__name__,
         )
+        return
+
+    await _send_telegram_report(
+        sanitized_report,
+        alerts,
+        thread_id,
+    )
+
+
+def _get_recovery_alerts(
+    alertmanager_payload: Any,
+    fingerprints: list[str],
+) -> tuple[AlertmanagerWebhook, list[dict[str, Any]]]:
+    """Rebuild the original investigation alerts from the stored payload."""
+
+    if not isinstance(alertmanager_payload, dict):
+        raise ValueError("Stored Alertmanager payload is missing or invalid.")
+
+    webhook = AlertmanagerWebhook.model_validate(alertmanager_payload)
+
+    fingerprint_set = set(fingerprints)
+
+    alerts = [
+        {
+            **alert,
+            "status": alert.get("status", webhook.status),
+        }
+        for alert in webhook.alerts
+    ]
+
+    selected_alerts = [
+        alert
+        for alert in alerts
+        if (
+            alert.get("status") == "firing"
+            and alert.get("fingerprint") in fingerprint_set
+        )
+    ]
+
+    return webhook, selected_alerts
+
+
+async def recover_running_investigations(
+    coordinator,
+    checkpointer,
+) -> int:
+    """
+    Recover running investigations from their LangGraph checkpoints.
+
+    Attempts are reserved individually, immediately before graph execution
+    or database finalization. Failed recovery leaves the investigation
+    running for the next bounded startup attempt.
+    """
+
+    recoverable = await incident_service.prepare_investigation_recovery()
+
+    if not recoverable:
+        logger.info("Startup recovery: no running investigations found.")
+        return 0
+
+    logger.info(
+        "Startup recovery: found %d running investigations.",
+        len(recoverable),
+    )
+
+    recovered_count = 0
+    attempted_count = 0
+
+    for item in recoverable:
+        thread_id = item["thread_id"]
+        incident_ids = item["incident_ids"]
+        fingerprints = item["fingerprints"]
+        alertmanager_payload = item["alertmanager_payload"]
+
+        config = {
+            "configurable": {
+                "thread_id": thread_id,
+            }
+        }
+
+        recovery_attempt: int | None = None
+        alerts: list[dict[str, Any]] = []
+
+        try:
+            checkpoint_tuple = await checkpointer.aget_tuple(config)
+
+            if checkpoint_tuple is None:
+                # Rebuild and validate the original input before consuming
+                # a recovery attempt.
+                webhook, alerts = _get_recovery_alerts(
+                    alertmanager_payload,
+                    fingerprints,
+                )
+
+                if not alerts:
+                    raise ValueError(
+                        "No eligible firing alerts found in the stored "
+                        "Alertmanager payload."
+                    )
+
+                incident_message = _build_incident_message(
+                    alerts,
+                    webhook,
+                )
+
+                recovery_attempt = (
+                    await incident_service.reserve_investigation_recovery(
+                        thread_id,
+                        incident_ids,
+                    )
+                )
+
+                if recovery_attempt is None:
+                    continue
+
+                attempted_count += 1
+
+                logger.info(
+                    "Recovering investigation without checkpoint: "
+                    "thread_id=%s attempt=%d",
+                    thread_id,
+                    recovery_attempt,
+                )
+
+                response = await coordinator.ainvoke(
+                    {
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": incident_message,
+                            }
+                        ]
+                    },
+                    config=config,
+                )
+
+                _extract_final_report(response)
+
+            else:
+                snapshot = await coordinator.aget_state(config)
+
+                if not isinstance(snapshot.values, dict):
+                    raise ValueError(
+                        "Recovered LangGraph checkpoint has invalid state."
+                    )
+
+                if snapshot.next:
+                    # Reserve immediately before resuming the graph.
+                    recovery_attempt = (
+                        await incident_service.reserve_investigation_recovery(
+                            thread_id,
+                            incident_ids,
+                        )
+                    )
+
+                    if recovery_attempt is None:
+                        continue
+
+                    attempted_count += 1
+
+                    logger.info(
+                        "Resuming unfinished investigation: "
+                        "thread_id=%s attempt=%d pending_nodes=%s",
+                        thread_id,
+                        recovery_attempt,
+                        snapshot.next,
+                    )
+
+                    await coordinator.ainvoke(
+                        None,
+                        config=config,
+                    )
+
+                    snapshot = await coordinator.aget_state(config)
+
+                    if snapshot.next:
+                        raise RuntimeError(
+                            "Coordinator graph still has pending nodes "
+                            "after recovery."
+                        )
+
+                else:
+                    # The graph has completed. Validate its report before
+                    # reserving an attempt for DB finalization.
+                    _extract_final_report(snapshot.values)
+
+                    recovery_attempt = (
+                        await incident_service.reserve_investigation_recovery(
+                            thread_id,
+                            incident_ids,
+                        )
+                    )
+
+                    if recovery_attempt is None:
+                        continue
+
+                    attempted_count += 1
+
+                response = snapshot.values
+
+                # Payload is optional when a valid checkpoint exists.
+                try:
+                    _, alerts = _get_recovery_alerts(
+                        alertmanager_payload,
+                        fingerprints,
+                    )
+                except Exception:
+                    alerts = []
+
+            sanitized_report = await _finalize_investigation(
+                response,
+                incident_ids,
+                thread_id,
+            )
+
+            recovered_count += 1
+
+            logger.info(
+                "Investigation recovery completed: "
+                "thread_id=%s attempt=%d",
+                thread_id,
+                recovery_attempt,
+            )
+
+            await _send_telegram_report(
+                sanitized_report,
+                alerts,
+                thread_id,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Investigation recovery failed; leaving it running: "
+                "thread_id=%s attempt=%s error_type=%s",
+                thread_id,
+                recovery_attempt,
+                type(exc).__name__,
+            )
+
+    logger.info(
+        "Startup recovery finished: finalized=%d attempted=%d discovered=%d",
+        recovered_count,
+        attempted_count,
+        len(recoverable),
+    )
+
+    return recovered_count
 
 
 @router.post(
@@ -254,6 +603,9 @@ async def receive_alertmanager_webhook(
     background_tasks: BackgroundTasks,
     request: Request,
 ):
+    # Preserve the original Alertmanager JSON before normalizing or filtering alerts.
+    alertmanager_payload = await request.json()
+
     logger.info(
         "Received Alertmanager webhook: status=%s alerts=%d",
         webhook.status,
@@ -286,6 +638,7 @@ async def receive_alertmanager_webhook(
         await incident_service.claim_and_start_investigation(
             incident_ids,
             thread_id,
+            alertmanager_payload,
         )
     )
 

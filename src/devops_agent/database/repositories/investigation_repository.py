@@ -1,12 +1,13 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_agent.database.models import (
+    IncidentAlert,
     Investigation,
     InvestigationIncident,
 )
@@ -21,10 +22,12 @@ class InvestigationRepository:
         self,
         incident_ids: list[UUID],
         thread_id: str,
+        alertmanager_payload: dict[str, Any],
     ) -> Investigation:
         investigation = Investigation(
             thread_id=thread_id,
             status="running",
+            alertmanager_payload=alertmanager_payload,
         )
 
         self.session.add(investigation)
@@ -41,6 +44,108 @@ class InvestigationRepository:
         )
 
         return investigation
+
+    async def get_running_investigations(self) -> list[dict[str, Any]]:
+        statement = (
+            select(
+                Investigation,
+                InvestigationIncident.incident_id,
+                IncidentAlert.fingerprint,
+            )
+            .outerjoin(
+                InvestigationIncident,
+                InvestigationIncident.investigation_id == Investigation.id,
+            )
+            .outerjoin(
+                IncidentAlert,
+                IncidentAlert.incident_id == InvestigationIncident.incident_id,
+            )
+            .where(Investigation.status == "running")
+            .order_by(Investigation.started_at)
+        )
+
+        result = await self.session.execute(statement)
+
+        investigations: dict[str, dict[str, Any]] = {}
+
+        for investigation, incident_id, fingerprint in result:
+            item = investigations.setdefault(
+                investigation.thread_id,
+                {
+                    "investigation": investigation,
+                    "incident_ids": set(),
+                    "fingerprints": set(),
+                },
+            )
+
+            if incident_id is not None:
+                item["incident_ids"].add(incident_id)
+
+            if fingerprint is not None:
+                item["fingerprints"].add(fingerprint)
+
+        return [
+            {
+                "investigation": item["investigation"],
+                "incident_ids": list(item["incident_ids"]),
+                "fingerprints": list(item["fingerprints"]),
+            }
+            for item in investigations.values()
+        ]
+    
+    
+    async def get_recovery_attempts(self, thread_id: str) -> int | None:
+        statement = select(Investigation.recovery_attempts).where(
+            Investigation.thread_id == thread_id,
+            Investigation.status == "running",
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()    
+
+    async def increment_recovery_attempt(
+        self,
+        thread_id: str,
+        max_attempts: int = 2,
+    ) -> int | None:
+        statement = (
+            update(Investigation)
+            .where(
+                Investigation.thread_id == thread_id,
+                Investigation.status == "running",
+                Investigation.recovery_attempts < max_attempts,
+            )
+            .values(
+                recovery_attempts=Investigation.recovery_attempts + 1,
+            )
+            .returning(Investigation.recovery_attempts)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none()
+
+    async def fail_exhausted_recovery(
+        self,
+        thread_id: str,
+        max_attempts: int = 2,
+    ) -> bool:
+        statement = (
+            update(Investigation)
+            .where(
+                Investigation.thread_id == thread_id,
+                Investigation.status == "running",
+                Investigation.recovery_attempts >= max_attempts,
+            )
+            .values(
+                status="failed",
+                error="Maximum recovery attempts exhausted.",
+                completed_at=datetime.now(timezone.utc),
+            )
+            .returning(Investigation.thread_id)
+        )
+
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none() is not None
 
     async def complete_investigation(
         self,
@@ -84,26 +189,3 @@ class InvestigationRepository:
                 completed_at=datetime.now(timezone.utc),
             )
         )
-
-    async def recover_stale_investigations(
-        self,
-        stale_after_minutes: int = 30,
-    ) -> list[str]:
-        now = datetime.now(timezone.utc)
-        cutoff = now - timedelta(minutes=stale_after_minutes)
-
-        result = await self.session.execute(
-            update(Investigation)
-            .where(
-                Investigation.status == "running",
-                Investigation.started_at < cutoff,
-            )
-            .values(
-                status="failed",
-                error="Investigation marked stale during startup recovery.",
-                completed_at=now,
-            )
-            .returning(Investigation.thread_id)
-        )
-
-        return list(result.scalars().all())

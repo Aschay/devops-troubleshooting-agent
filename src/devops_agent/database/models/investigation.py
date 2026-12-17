@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import datetime
 from typing import Any
@@ -5,6 +6,7 @@ from typing import Any
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    Integer,
     JSON,
     String,
     Text,
@@ -36,6 +38,20 @@ class Investigation(Base):
         String(20),
         nullable=False,
         default="running",
+    )
+
+    # Original Alertmanager webhook payload, retained raw for recovery.
+    alertmanager_payload: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+
+    # Number of recovery attempts made for this investigation.
+    recovery_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
     )
 
     report: Mapped[str | None] = mapped_column(Text, nullable=True)
