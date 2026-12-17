@@ -1,4 +1,5 @@
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,9 @@ from devops_agent.integrations.telegram_bot import (
     start_telegram_bot,
     stop_telegram_bot,
 )
+from devops_agent.services.notification_dispatcher import (
+    NotificationDispatcher,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -24,21 +28,34 @@ async def lifespan(app: FastAPI):
     async with create_checkpointer() as checkpointer:
         app.state.coordinator = await create_coordinator_agent(checkpointer)
 
-        recovered_count = await recover_running_investigations(
-            app.state.coordinator,
-            checkpointer,
-        )
-
-        logger.info(
-            "Startup recovery finalized %d investigations",
-            recovered_count,
-        )
-
-        await start_telegram_bot()
+        dispatcher = NotificationDispatcher()
+        dispatcher_task: asyncio.Task | None = None
 
         try:
+            await start_telegram_bot()
+
+            dispatcher_task = asyncio.create_task(
+                dispatcher.run(),
+                name="notification-dispatcher",
+            )
+
+            recovered_count = await recover_running_investigations(
+                app.state.coordinator,
+                checkpointer,
+            )
+
+            logger.info(
+                "Startup recovery finalized %d investigations",
+                recovered_count,
+            )
+
             yield
+
         finally:
+            if dispatcher_task is not None:
+                await dispatcher.stop()
+                await dispatcher_task
+
             await stop_telegram_bot()
 
 

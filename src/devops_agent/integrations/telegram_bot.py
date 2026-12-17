@@ -424,43 +424,32 @@ async def stop_telegram_bot() -> None:
     logger.info("Telegram bot stopped")
 
 
+
 async def send_alert_report(
     report: str,
     alerts: list[dict[str, Any]] | None = None,
 ) -> None:
     if telegram_bot is None:
-        logger.warning(
-            "Telegram notification skipped: bot is not running"
-        )
-        return
+        raise RuntimeError("Telegram bot is not running.")
 
     chat_id = settings.telegram_allowed_user_id
 
     if chat_id is None:
-        logger.warning(
-            "Telegram notification skipped: chat ID is not configured"
-        )
-        return
+        raise RuntimeError("Telegram chat ID is not configured.")
 
-    try:
-        messages = _build_messages(
-            report,
-            alerts=alerts,
-        )
+    messages = _build_messages(
+        report,
+        alerts=alerts,
+    )
 
-        for message in messages:
-            await telegram_bot.send_message(
-                chat_id=chat_id,
-                text=message,
-                parse_mode=ParseMode.HTML,
-            )
-
-        logger.info(
-            "Alert investigation report sent to Telegram (%d message(s))",
-            len(messages),
+    for message in messages:
+        await telegram_bot.send_message(
+            chat_id=chat_id,
+            text=message,
+            parse_mode=ParseMode.HTML,
         )
 
-    except Exception:
-        logger.exception(
-            "Failed to send alert investigation report to Telegram"
-        )
+    logger.info(
+        "Alert investigation report sent to Telegram (%d message(s))",
+        len(messages),
+    )

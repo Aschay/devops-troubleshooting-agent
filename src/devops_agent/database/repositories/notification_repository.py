@@ -6,7 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from devops_agent.database.models import Notification
+from devops_agent.database.models import (
+    IncidentAlert,
+    Investigation,
+    InvestigationIncident,
+    Notification,
+)
 
 
 MAX_DELIVERY_ATTEMPTS = 3
@@ -51,6 +56,65 @@ class NotificationRepository:
 
         result = await self.session.execute(statement)
         return result.scalar_one()
+
+    async def get_delivery_data(
+        self,
+        notification_id: UUID,
+    ) -> tuple[str, list[dict]] | None:
+        """Retrieve the report and original firing alerts for delivery."""
+
+        notification = await self.session.get(
+            Notification,
+            notification_id,
+        )
+
+        if notification is None:
+            return None
+
+        investigation = await self.session.get(
+            Investigation,
+            notification.investigation_id,
+        )
+
+        if investigation is None or not investigation.report:
+            raise ValueError(
+                "Notification investigation or report is missing."
+            )
+
+        statement = (
+            select(IncidentAlert.fingerprint)
+            .join(
+                InvestigationIncident,
+                InvestigationIncident.incident_id == IncidentAlert.incident_id,
+            )
+            .where(
+                InvestigationIncident.investigation_id == investigation.id,
+            )
+        )
+
+        result = await self.session.execute(statement)
+        fingerprints = set(result.scalars().all())
+
+        payload = investigation.alertmanager_payload or {}
+        original_alerts = payload.get("alerts", [])
+        default_status = payload.get("status", "firing")
+
+        if not isinstance(original_alerts, list):
+            raise ValueError(
+                "Stored Alertmanager payload contains invalid alerts."
+            )
+
+        alerts = [
+            alert
+            for alert in original_alerts
+            if (
+                isinstance(alert, dict)
+                and alert.get("fingerprint") in fingerprints
+                and alert.get("status", default_status) == "firing"
+            )
+        ]
+
+        return investigation.report, alerts
 
     async def claim_pending_notifications(
         self,
@@ -123,7 +187,7 @@ class NotificationRepository:
         if notification is None or notification.status != "sending":
             return None
 
-        notification.last_error = error
+        notification.last_error = error[:4000]
         notification.locked_at = None
 
         if notification.attempts >= MAX_DELIVERY_ATTEMPTS:
