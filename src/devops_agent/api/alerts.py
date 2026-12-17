@@ -432,22 +432,38 @@ async def recover_running_investigations(
 
             if checkpoint_tuple is None:
                 # Rebuild and validate the original input before consuming
-                # a recovery attempt.
-                webhook, alerts = _get_recovery_alerts(
-                    alertmanager_payload,
-                    fingerprints,
-                )
-
-                if not alerts:
-                    raise ValueError(
-                        "No eligible firing alerts found in the stored "
-                        "Alertmanager payload."
+                # a recovery attempt. Invalid saved input cannot be recovered,
+                # so fail the investigation instead of leaving it running
+                # indefinitely across restarts.
+                try:
+                    webhook, alerts = _get_recovery_alerts(
+                        alertmanager_payload,
+                        fingerprints,
                     )
 
-                incident_message = _build_incident_message(
-                    alerts,
-                    webhook,
-                )
+                    if not alerts:
+                        raise ValueError(
+                            "No eligible firing alerts found in the stored "
+                            "Alertmanager payload."
+                        )
+
+                    incident_message = _build_incident_message(
+                        alerts,
+                        webhook,
+                    )
+                except Exception as exc:
+                    logger.error(
+                        "Cannot reconstruct investigation input; marking "
+                        "investigation failed: thread_id=%s error_type=%s",
+                        thread_id,
+                        type(exc).__name__,
+                    )
+                    await _record_investigation_failure(
+                        incident_ids,
+                        thread_id,
+                        exc,
+                    )
+                    continue
 
                 recovery_attempt = (
                     await incident_service.reserve_investigation_recovery(
