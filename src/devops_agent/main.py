@@ -69,9 +69,6 @@ app = FastAPI(
 app.include_router(alerts_router)
 
 
-@app.get("/health", tags=["Health"])
-async def health_check():
-    return {"status": "healthy"}
 
 
 def main() -> None:

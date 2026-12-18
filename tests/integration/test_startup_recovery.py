@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from contextlib import asynccontextmanager
-from devops_agent import main as main_module
 
 import pytest
 from sqlalchemy import select
@@ -515,3 +514,76 @@ async def test_application_lifespan_starts_and_stops_services(monkeypatch):
     assert events.index("telegram_stop") < events.index(
         "checkpointer_close"
     )
+@pytest.mark.asyncio
+async def test_application_lifespan_cleans_up_when_startup_recovery_fails(
+    monkeypatch,
+):
+    import asyncio
+
+    events = []
+
+    @asynccontextmanager
+    async def fake_checkpointer():
+        events.append("checkpointer_open")
+        try:
+            yield object()
+        finally:
+            events.append("checkpointer_close")
+
+    async def fake_create_coordinator(checkpointer):
+        events.append("coordinator_create")
+        return object()
+
+    async def fake_start_telegram():
+        events.append("telegram_start")
+
+    async def fake_stop_telegram():
+        events.append("telegram_stop")
+
+    async def fake_recovery(coordinator, checkpointer):
+        events.append("recovery")
+        await asyncio.sleep(0)
+        raise RuntimeError("Simulated startup recovery failure")
+
+    class FakeDispatcher:
+        async def run(self):
+            events.append("dispatcher_run")
+
+        async def stop(self):
+            events.append("dispatcher_stop")
+
+    app = main_module.app
+
+    monkeypatch.setattr(
+        main_module, "create_checkpointer", fake_checkpointer
+    )
+    monkeypatch.setattr(
+        main_module, "create_coordinator_agent", fake_create_coordinator
+    )
+    monkeypatch.setattr(
+        main_module, "start_telegram_bot", fake_start_telegram
+    )
+    monkeypatch.setattr(
+        main_module, "stop_telegram_bot", fake_stop_telegram
+    )
+    monkeypatch.setattr(
+        main_module, "recover_running_investigations", fake_recovery
+    )
+    monkeypatch.setattr(
+        main_module, "NotificationDispatcher", FakeDispatcher
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated startup recovery failure",
+    ):
+        async with app.router.lifespan_context(app):
+            pytest.fail("Lifespan should not reach yield")
+
+    assert "dispatcher_run" in events
+    assert "dispatcher_stop" in events
+    assert "telegram_stop" in events
+    assert "checkpointer_close" in events
+
+    assert events.index("dispatcher_stop") < events.index("telegram_stop")
+    assert events.index("telegram_stop") < events.index("checkpointer_close")

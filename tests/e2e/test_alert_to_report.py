@@ -307,3 +307,182 @@ async def test_alert_webhook_coordinator_failure_is_persisted(
     )
 
     assert notification_result.scalar_one_or_none() is None
+    
+async def test_multiple_alerts_in_one_webhook_share_one_investigation(
+    db_session,
+    incident_service_factory,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        settings,
+        "security_scanning_enabled",
+        False,
+    )
+
+    class CountingCoordinator(FakeCoordinator):
+        def __init__(self, report):
+            super().__init__(report)
+            self.call_count = 0
+
+        async def ainvoke(self, input_data, config=None):
+            self.call_count += 1
+            return await super().ainvoke(input_data, config)
+
+    coordinator = CountingCoordinator(
+        "# Incident Investigation\n"
+        "Two alerts received for the same namespace."
+    )
+    app.state.coordinator = coordinator
+
+    fingerprints = [
+        "e2e-multiple-alerts-001",
+        "e2e-multiple-alerts-002",
+    ]
+
+    payload = {
+        "receiver": "DevOpsAgent",
+        "status": "firing",
+        "groupKey": '{}:{namespace="agent-test"}',
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {
+                    "alertname": "KubePodNotReady",
+                    "namespace": "agent-test",
+                    "pod": "test-pod-1",
+                },
+                "annotations": {},
+                "startsAt": "2026-12-16T10:00:00Z",
+                "fingerprint": fingerprints[0],
+            },
+            {
+                "status": "firing",
+                "labels": {
+                    "alertname": "KubeContainerWaiting",
+                    "namespace": "agent-test",
+                    "pod": "test-pod-2",
+                },
+                "annotations": {},
+                "startsAt": "2026-12-16T10:01:00Z",
+                "fingerprint": fingerprints[1],
+            },
+        ],
+    }
+
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/api/v1/alerts",
+            json=payload,
+            headers={
+                "Authorization": (
+                    f"Bearer {settings.alertmanager_webhook_token}"
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    response_data = response.json()
+
+    assert response_data["status"] == "accepted"
+    assert response_data["investigations_queued"] == 1
+    assert response_data["incident_count"] == 2
+    assert response_data["alert_count"] == 2
+
+    thread_id = response_data["thread_id"]
+
+    # Both alerts must reach one coordinator invocation.
+    assert coordinator.call_count == 1
+
+    coordinator_message = (
+        coordinator.received_input["messages"][0]["content"]
+    )
+
+    assert "test-pod-1" in coordinator_message
+    assert "test-pod-2" in coordinator_message
+
+    assert coordinator.received_config["configurable"]["thread_id"] == (
+        thread_id
+    )
+
+    # Both fingerprints must belong to separate completed incidents.
+    incident_result = await db_session.execute(
+        select(Incident)
+        .join(
+            IncidentAlert,
+            IncidentAlert.incident_id == Incident.id,
+        )
+        .where(IncidentAlert.fingerprint.in_(fingerprints))
+    )
+    incidents = incident_result.scalars().all()
+
+    assert len(incidents) == 2
+    assert all(
+        incident.status == "open"
+        and incident.investigation_status == "completed"
+        and incident.investigation_thread_id == thread_id
+        for incident in incidents
+    )
+
+    # One investigation must be associated with both incidents.
+    investigation_result = await db_session.execute(
+        select(Investigation).where(
+            Investigation.thread_id == thread_id
+        )
+    )
+    investigation = investigation_result.scalar_one()
+
+    assert investigation.status == "completed"
+
+    relationship_result = await db_session.execute(
+        select(InvestigationIncident).where(
+            InvestigationIncident.investigation_id == investigation.id
+        )
+    )
+    relationships = relationship_result.scalars().all()
+
+    assert len(relationships) == 2
+    assert {
+        relationship.incident_id for relationship in relationships
+    } == {incident.id for incident in incidents}
+
+    # One completed investigation must create one notification.
+    notification_result = await db_session.execute(
+        select(Notification).where(
+            Notification.investigation_id == investigation.id,
+            Notification.notification_type == "investigation_report",
+        )
+    )
+    notifications = notification_result.scalars().all()
+
+    assert len(notifications) == 1
+    assert notifications[0].status == "pending"    
+
+async def test_alert_webhook_rejects_unauthorized_request():
+    payload = {
+        "status": "firing",
+        "alerts": [],
+    }
+
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/api/v1/alerts",
+            json=payload,
+            headers={
+                "Authorization": "Bearer invalid-token",
+            },
+        )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Unauthorized"
+    assert response.headers["www-authenticate"] == "Bearer"
