@@ -75,16 +75,24 @@ async def test_repeated_firing_after_completion_does_not_reinvestigate(
     fingerprint = "lifecycle-completed-001"
     thread_id = "lifecycle-completed-thread-001"
 
-    result = await service.process_alert_events([{
+    payload = [{
         "fingerprint": fingerprint,
         "status": "firing",
         "startsAt": "2026-12-16T10:00:00Z",
-    }])
+    }]
 
+    result = await service.process_alert_events(payload)
     incident_id = result[fingerprint]
 
+    alertmanager_payload = {
+        "status": "firing",
+        "alerts": payload,
+    }
+
     claimed = await service.claim_and_start_investigation(
-        [incident_id], thread_id
+        [incident_id],
+        thread_id,
+        alertmanager_payload,
     )
     assert claimed == [incident_id]
 
@@ -96,11 +104,7 @@ async def test_repeated_firing_after_completion_does_not_reinvestigate(
         specialist_failures={},
     )
 
-    repeated = await service.process_alert_events([{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-16T10:00:00Z",
-    }])
+    repeated = await service.process_alert_events(payload)
 
     assert repeated == {}
 
@@ -236,7 +240,7 @@ async def test_different_fingerprints_create_independent_incidents(
 
 
 @pytest.mark.asyncio
-async def test_firing_after_resolution_does_not_reopen_incident(
+async def test_firing_after_resolution_creates_new_incident(
     incident_service_factory, db_session
 ):
     service = incident_service_factory()
@@ -248,7 +252,7 @@ async def test_firing_after_resolution_does_not_reopen_incident(
         "startsAt": "2026-12-16T10:00:00Z",
     }])
 
-    incident_id = first[fingerprint]
+    original_incident_id = first[fingerprint]
 
     await service.process_alert_events([{
         "fingerprint": fingerprint,
@@ -262,18 +266,28 @@ async def test_firing_after_resolution_does_not_reopen_incident(
         "startsAt": "2026-12-16T10:00:00Z",
     }])
 
-    assert repeated == {}
+    assert fingerprint in repeated
 
-    incident = await db_session.get(Incident, incident_id)
-    assert incident is not None
-    assert incident.status == "resolved"
+    new_incident_id = repeated[fingerprint]
+    assert new_incident_id != original_incident_id
 
-    count = await db_session.scalar(
-        select(func.count())
-        .select_from(IncidentAlert)
-        .where(IncidentAlert.fingerprint == fingerprint)
+    original_incident = await db_session.get(
+        Incident, original_incident_id
     )
-    assert count == 1
+    new_incident = await db_session.get(
+        Incident, new_incident_id
+    )
+    alert = await db_session.get(IncidentAlert, fingerprint)
+
+    assert original_incident is not None
+    assert original_incident.status == "resolved"
+
+    assert new_incident is not None
+    assert new_incident.status == "open"
+    assert new_incident.investigation_status == "pending"
+
+    assert alert is not None
+    assert alert.incident_id == new_incident_id
 
 
 @pytest.mark.asyncio
@@ -317,6 +331,11 @@ async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
         "status": "firing",
         "startsAt": "2026-12-16T10:00:00Z",
     }]
+
+    alertmanager_payload = {
+        "status": "firing",
+        "alerts": payload,
+    }
 
     incident_ids_query = select(IncidentAlert.incident_id).where(
         IncidentAlert.fingerprint == fingerprint
@@ -365,6 +384,7 @@ async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
                 service.claim_and_start_investigation(
                     [incident_id],
                     thread_id,
+                    alertmanager_payload,
                 )
                 for thread_id in thread_ids
             ]
@@ -429,3 +449,56 @@ async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
                         Incident.id.in_(incident_ids)
                     )
                 )
+
+@pytest.mark.asyncio
+async def test_resolving_alert_after_completion_preserves_completed_investigation(
+    incident_service_factory, db_session
+):
+    service = incident_service_factory()
+    fingerprint = "lifecycle-resolved-completed-001"
+    thread_id = "lifecycle-resolved-completed-thread-001"
+
+    payload = [{
+        "fingerprint": fingerprint,
+        "status": "firing",
+        "startsAt": "2026-12-16T10:00:00Z",
+    }]
+
+    result = await service.process_alert_events(payload)
+    incident_id = result[fingerprint]
+
+    claimed = await service.claim_and_start_investigation(
+        [incident_id],
+        thread_id,
+        {"status": "firing", "alerts": payload},
+    )
+    assert claimed == [incident_id]
+
+    completed = await service.complete_investigation(
+        incident_ids=[incident_id],
+        thread_id=thread_id,
+        report="Investigation completed.",
+        evidence={},
+        specialist_failures={},
+    )
+    assert completed is True
+
+    resolved = await service.process_alert_events([{
+        "fingerprint": fingerprint,
+        "status": "resolved",
+        "startsAt": "2026-12-16T10:00:00Z",
+    }])
+
+    assert resolved == {}
+
+    incident = await db_session.get(Incident, incident_id)
+    assert incident is not None
+    assert incident.status == "resolved"
+    assert incident.investigation_status == "completed"
+
+    investigation_count = await db_session.scalar(
+        select(func.count())
+        .select_from(Investigation)
+        .where(Investigation.thread_id == thread_id)
+    )
+    assert investigation_count == 1

@@ -5,6 +5,7 @@ import sys
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -24,8 +25,15 @@ def pytest_asyncio_loop_factories():
 
 @pytest_asyncio.fixture
 async def test_engine():
+    if not settings.postgres_database_url:
+        raise RuntimeError("PostgreSQL database URL is not configured")
+
+    # Tests must always use dev_test_db, never the application database.
+    database_url = make_url(settings.postgres_database_url)
+    test_database_url = database_url.set(database="dev_test_db")
+
     engine = create_async_engine(
-        settings.postgres_database_url,
+        test_database_url,
         pool_pre_ping=True,
     )
 

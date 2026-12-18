@@ -1,154 +1,108 @@
 
-import asyncio
-
-import pytest
+import json
 
 from devops_agent.agent.coordinator_agent import (
     COORDINATOR_PROMPT,
-    _initialize_specialist,
-    _run_specialist,
-    specialist_execution_context,
+    _build_specialist_incident,
+    _skipped_result,
 )
 
 
-class FakeAgent:
-    def __init__(self, response=None, error=None):
-        self.response = response
-        self.error = error
-        self.received_input = None
-        self.call_count = 0
-
-    async def ainvoke(self, input_data):
-        self.call_count += 1
-        self.received_input = input_data
-
-        if self.error is not None:
-            raise self.error
-
-        return self.response
-
-
-@pytest.mark.asyncio
-async def test_specialist_receives_incident_as_user_message():
-    agent = FakeAgent(
-        response={
-            "messages": [
-                type(
-                    "Message",
-                    (),
-                    {"content": "CPU usage is above threshold"},
-                )()
-            ]
-        }
-    )
-
+def test_specialist_receives_persisted_alert_timestamps():
     incident = "Investigate high CPU usage in namespace production."
 
-    with specialist_execution_context():
-        await _run_specialist(
-            name="Prometheus",
-            agent=agent,
-            incident=incident,
-        )
-
-    assert agent.received_input == {
-        "messages": [
-            {
-                "role": "user",
-                "content": incident,
+    result = _build_specialist_incident(
+        incident=incident,
+        alert_fingerprints=["fingerprint-1"],
+        alert_context={
+            "fingerprint-1": {
+                "starts_at": "2026-12-18T08:00:00Z",
             }
-        ]
+        },
+    )
+
+    assert incident in result
+    assert "fingerprint-1" in result
+    assert "2026-12-18T08:00:00Z" in result
+    assert "authoritative alert start times" in result
+
+
+def test_specialist_receives_unavailable_timestamp_when_context_is_missing():
+    result = _build_specialist_incident(
+        incident="Investigate application errors.",
+        alert_fingerprints=["fingerprint-1"],
+        alert_context={},
+    )
+
+    assert (
+        "- fingerprint: fingerprint-1; starts_at: unavailable"
+        in result
+    )
+
+
+def test_specialist_receives_unavailable_timestamp_when_starts_at_is_missing():
+    result = _build_specialist_incident(
+        incident="Investigate application errors.",
+        alert_fingerprints=["fingerprint-1"],
+        alert_context={
+            "fingerprint-1": {},
+        },
+    )
+
+    assert (
+        "- fingerprint: fingerprint-1; starts_at: unavailable"
+        in result
+    )
+
+
+def test_specialist_incident_deduplicates_alert_fingerprints():
+    result = _build_specialist_incident(
+        incident="Investigate related alerts.",
+        alert_fingerprints=[
+            "fingerprint-1",
+            "fingerprint-2",
+            "fingerprint-1",
+        ],
+        alert_context={
+            "fingerprint-1": {
+                "starts_at": "2026-12-18T08:00:00Z",
+            },
+            "fingerprint-2": {
+                "starts_at": "2026-12-18T08:05:00Z",
+            },
+        },
+    )
+
+    assert result.count("fingerprint: fingerprint-1") == 1
+    assert result.count("fingerprint: fingerprint-2") == 1
+
+
+def test_specialist_incident_handles_empty_fingerprint_list():
+    result = _build_specialist_incident(
+        incident="Investigate the incident.",
+        alert_fingerprints=[],
+        alert_context={},
+    )
+
+    assert "Investigate the incident." in result
+    assert "- No alert fingerprints supplied; timing unavailable." in result
+
+
+def test_previously_failed_specialist_returns_skipped_result():
+    result = json.loads(_skipped_result("Prometheus"))
+
+    assert result == {
+        "specialist": "Prometheus",
+        "status": "skipped",
+        "evidence": None,
+        "error": {
+            "type": "PreviouslyFailed",
+            "message": (
+                "This specialist already failed during this "
+                "investigation and will not be invoked again."
+            ),
+        },
     }
-
-
-@pytest.mark.asyncio
-async def test_specialist_failure_does_not_expose_exception_details():
-    agent = FakeAgent(
-        error=RuntimeError("Sensitive internal connection details")
-    )
-
-    with specialist_execution_context() as state:
-        result = await _run_specialist(
-            name="Loki",
-            agent=agent,
-            incident="Investigate application errors.",
-        )
-
-    assert "Sensitive internal connection details" not in result
-    assert state.specialist_failures["Loki"] == {
-        "error_type": "RuntimeError",
-        "message": (
-            "Specialist execution failed. See application logs for details."
-        ),
-    }
-
-
-@pytest.mark.asyncio
-async def test_specialist_initialization_succeeds():
-    expected_agent = object()
-
-    async def factory():
-        return expected_agent
-
-    agent, error = await _initialize_specialist(
-        "Prometheus",
-        factory,
-    )
-
-    assert agent is expected_agent
-    assert error is None
-
-
-@pytest.mark.asyncio
-async def test_specialist_initialization_failure_is_returned():
-    initialization_error = RuntimeError("Connection failed")
-
-    async def factory():
-        raise initialization_error
-
-    agent, error = await _initialize_specialist(
-        "Kubernetes",
-        factory,
-    )
-
-    assert agent is None
-    assert error is initialization_error
-
-
-@pytest.mark.asyncio
-async def test_specialist_failure_state_is_isolated_between_concurrent_tasks():
-    async def investigate(specialist):
-        with specialist_execution_context() as state:
-            await _run_specialist(
-                name=specialist,
-                agent=FakeAgent(error=RuntimeError("Unavailable")),
-                incident=f"Investigate using {specialist}.",
-            )
-
-            return state
-
-    prometheus_state, loki_state = await asyncio.gather(
-        investigate("Prometheus"),
-        investigate("Loki"),
-    )
-
-    assert prometheus_state.failed_specialists == {"Prometheus"}
-    assert loki_state.failed_specialists == {"Loki"}
-
-    assert set(prometheus_state.specialist_failures) == {"Prometheus"}
-    assert set(loki_state.specialist_failures) == {"Loki"}
-
-
-@pytest.mark.asyncio
-async def test_nested_investigation_context_restores_outer_state():
-    with specialist_execution_context() as outer_state:
-        outer_state.failed_specialists.add("Prometheus")
-
-        with specialist_execution_context() as inner_state:
-            assert inner_state.failed_specialists == set()
-            inner_state.failed_specialists.add("Loki")
-
-        assert outer_state.failed_specialists == {"Prometheus"}
 
 
 def test_coordinator_prompt_preserves_alert_identity():

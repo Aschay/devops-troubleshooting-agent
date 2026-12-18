@@ -1,8 +1,8 @@
 
-import json
+import pytest
+import asyncio
 
 import pytest
-
 from devops_agent.agent import coordinator_agent as coordinator_module
 
 
@@ -13,7 +13,6 @@ class FakeAgent:
 
     async def ainvoke(self, input_data):
         self.call_count += 1
-
         return {
             "messages": [
                 type(
@@ -25,38 +24,39 @@ class FakeAgent:
         }
 
 
+@pytest.fixture(autouse=True)
+def clear_specialist_cache():
+    coordinator_module._agents.clear()
+    coordinator_module._agent_locks.clear()
+    yield
+    coordinator_module._agents.clear()
+    coordinator_module._agent_locks.clear()
+
+
 @pytest.mark.asyncio
-async def test_coordinator_starts_when_one_specialist_fails_initialization(
+async def test_coordinator_starts_without_initializing_specialists(
     monkeypatch,
 ):
-    agents = {
-        "Prometheus": FakeAgent("Prometheus"),
-        "Kubernetes": FakeAgent("Kubernetes"),
-    }
+    initialization_calls = []
 
-    async def create_prometheus():
-        return agents["Prometheus"]
-
-    async def create_loki():
-        raise RuntimeError("Loki initialization failed")
-
-    async def create_kubernetes():
-        return agents["Kubernetes"]
+    async def factory():
+        initialization_calls.append("called")
+        return FakeAgent("Prometheus")
 
     monkeypatch.setattr(
         coordinator_module,
         "create_prometheus_agent",
-        create_prometheus,
+        factory,
     )
     monkeypatch.setattr(
         coordinator_module,
         "create_loki_agent",
-        create_loki,
+        factory,
     )
     monkeypatch.setattr(
         coordinator_module,
         "create_kubernetes_agent",
-        create_kubernetes,
+        factory,
     )
 
     captured = {}
@@ -82,145 +82,141 @@ async def test_coordinator_starts_when_one_specialist_fails_initialization(
 
     assert len(coordinator["tools"]) == 3
     assert captured["name"] == "coordinator_agent"
+    assert initialization_calls == []
+    assert coordinator_module._agents == {}
 
 
 @pytest.mark.asyncio
-async def test_failed_specialist_returns_initialization_failure(
-    monkeypatch,
-):
-    async def create_prometheus():
-        return FakeAgent("Prometheus")
+async def test_specialist_agent_is_cached_after_initialization():
+    expected_agent = FakeAgent("Prometheus")
+    initialization_count = 0
+
+    async def factory():
+        nonlocal initialization_count
+        initialization_count += 1
+        return expected_agent
+
+    first = await coordinator_module.get_agent(
+        "Prometheus",
+        factory,
+    )
+    second = await coordinator_module.get_agent(
+        "Prometheus",
+        factory,
+    )
+
+    assert first is expected_agent
+    assert second is expected_agent
+    assert initialization_count == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_initialization_is_not_cached():
+    initialization_count = 0
+    expected_agent = FakeAgent("Loki")
+
+    async def factory():
+        nonlocal initialization_count
+        initialization_count += 1
+
+        if initialization_count == 1:
+            raise RuntimeError("Loki initialization failed")
+
+        return expected_agent
+
+    with pytest.raises(RuntimeError, match="Loki initialization failed"):
+        await coordinator_module.get_agent("Loki", factory)
+
+    assert "Loki" not in coordinator_module._agents
+
+    agent = await coordinator_module.get_agent("Loki", factory)
+
+    assert agent is expected_agent
+    assert initialization_count == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_specialist_initialization_does_not_affect_other_specialists():
+    prometheus_agent = FakeAgent("Prometheus")
+    kubernetes_agent = FakeAgent("Kubernetes")
 
     async def create_loki():
         raise RuntimeError("Loki initialization failed")
 
-    async def create_kubernetes():
-        return FakeAgent("Kubernetes")
-
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_prometheus_agent",
-        create_prometheus,
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_loki_agent",
-        create_loki,
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_kubernetes_agent",
-        create_kubernetes,
-    )
-
-    def fake_create_agent(**kwargs):
-        return kwargs
-
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_agent",
-        fake_create_agent,
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "get_llm",
-        lambda name: "fake-model",
-    )
-
-    coordinator = await coordinator_module.create_coordinator_agent(
-        checkpointer=None
-    )
-
-    loki_tool = next(
-        tool for tool in coordinator["tools"]
-        if tool.name == "investigate_loki"
-    )
-
-    with coordinator_module.specialist_execution_context() as state:
-        result = await loki_tool.ainvoke(
-            {"incident": "Investigate application errors"}
-        )
-
-    data = json.loads(result)
-
-    assert data["specialist"] == "Loki"
-    assert data["status"] == "failed"
-    assert data["error"]["type"] == "RuntimeError"
-    assert "Loki" in state.failed_specialists
-
-
-@pytest.mark.asyncio
-async def test_other_specialists_remain_usable_after_initialization_failure(
-    monkeypatch,
-):
-    agents = {
-        "Prometheus": FakeAgent("Prometheus"),
-        "Kubernetes": FakeAgent("Kubernetes"),
-    }
-
     async def create_prometheus():
-        return agents["Prometheus"]
-
-    async def create_loki():
-        raise RuntimeError("Loki initialization failed")
+        return prometheus_agent
 
     async def create_kubernetes():
-        return agents["Kubernetes"]
+        return kubernetes_agent
 
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_prometheus_agent",
-        create_prometheus,
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_loki_agent",
-        create_loki,
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_kubernetes_agent",
-        create_kubernetes,
-    )
+    runtime = type(
+        "Runtime",
+        (),
+        {
+            "state": {
+                "failed_specialists": [],
+                "specialist_failures": [],
+                "alert_context": {},
+            },
+            "tool_call_id": "test-tool-call",
+        },
+    )()
 
-    monkeypatch.setattr(
-        coordinator_module,
-        "create_agent",
-        lambda **kwargs: kwargs,
-    )
-    monkeypatch.setattr(
-        coordinator_module,
-        "get_llm",
-        lambda name: "fake-model",
+    loki_result = await coordinator_module._run_specialist(
+        name="Loki",
+        factory=create_loki,
+        incident="Investigate application errors.",
+        alert_fingerprints=[],
+        runtime=runtime,
     )
 
-    coordinator = await coordinator_module.create_coordinator_agent(
-        checkpointer=None
+    assert isinstance(loki_result, coordinator_module.Command)
+    assert loki_result.update["failed_specialists"] == ["Loki"]
+
+    prometheus_result = await coordinator_module._run_specialist(
+        name="Prometheus",
+        factory=create_prometheus,
+        incident="Investigate CPU usage.",
+        alert_fingerprints=[],
+        runtime=runtime,
     )
 
-    prometheus_tool = next(
-        tool for tool in coordinator["tools"]
-        if tool.name == "investigate_prometheus"
+    kubernetes_result = await coordinator_module._run_specialist(
+        name="Kubernetes",
+        factory=create_kubernetes,
+        incident="Investigate pod state.",
+        alert_fingerprints=[],
+        runtime=runtime,
     )
-    kubernetes_tool = next(
-        tool for tool in coordinator["tools"]
-        if tool.name == "investigate_kubernetes"
+
+    import json
+
+    assert json.loads(prometheus_result)["status"] == "success"
+    assert json.loads(kubernetes_result)["status"] == "success"
+
+    assert prometheus_agent.call_count == 1
+    assert kubernetes_agent.call_count == 1
+    
+@pytest.mark.asyncio
+async def test_concurrent_initialization_creates_only_one_specialist():
+    agent = FakeAgent("Prometheus")
+    initialization_count = 0
+
+    async def factory():
+        nonlocal initialization_count
+        initialization_count += 1
+
+        # Allow both concurrent calls to reach the initialization lock.
+        await asyncio.sleep(0)
+
+        return agent
+
+    first, second = await asyncio.gather(
+        coordinator_module.get_agent("Prometheus", factory),
+        coordinator_module.get_agent("Prometheus", factory),
     )
 
-    with coordinator_module.specialist_execution_context():
-        prometheus_result = json.loads(
-            await prometheus_tool.ainvoke(
-                {"incident": "Investigate CPU usage"}
-            )
-        )
-        kubernetes_result = json.loads(
-            await kubernetes_tool.ainvoke(
-                {"incident": "Investigate pod state"}
-            )
-        )
-
-    assert prometheus_result["status"] == "success"
-    assert kubernetes_result["status"] == "success"
-
-    assert agents["Prometheus"].call_count == 1
-    assert agents["Kubernetes"].call_count == 1
+    assert first is agent
+    assert second is agent
+    assert initialization_count == 1
+    assert coordinator_module._agents["Prometheus"] is agent

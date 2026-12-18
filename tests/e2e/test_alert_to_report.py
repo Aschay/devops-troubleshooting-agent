@@ -11,9 +11,9 @@ from devops_agent.database.models import (
     IncidentAlert,
     Investigation,
     InvestigationIncident,
+    Notification,
 )
 from devops_agent.main import app
-from devops_agent.api import alerts as alerts_module
 
 
 pytestmark = pytest.mark.asyncio
@@ -44,13 +44,12 @@ class FakeCoordinator:
         }
 
 
-async def test_alert_webhook_to_sanitized_report_and_telegram(
+async def test_alert_webhook_to_sanitized_report_and_notification(
     db_session,
     incident_service_factory,
     monkeypatch,
 ):
     # Keep the test independent of the external LLM Guard scanner.
-    # Structural validation and text normalization remain active.
     monkeypatch.setattr(
         settings,
         "security_scanning_enabled",
@@ -77,21 +76,10 @@ async def test_alert_webhook_to_sanitized_report_and_telegram(
     coordinator = FakeCoordinator(raw_report)
     app.state.coordinator = coordinator
 
-    telegram_reports = []
-
-    async def fake_send_alert_report(report):
-        telegram_reports.append(report)
-
-    monkeypatch.setattr(
-        alerts_module,
-        "send_alert_report",
-        fake_send_alert_report,
-    )
-
     payload = {
         "receiver": "DevOpsAgent",
         "status": "firing",
-        "groupKey": "{}:{alertname=\"KubePodNotReady\"}",
+        "groupKey": '{}:{alertname="KubePodNotReady"}',
         "commonLabels": {
             "alertname": "KubePodNotReady",
             "namespace": "agent-test",
@@ -131,7 +119,7 @@ async def test_alert_webhook_to_sanitized_report_and_telegram(
             },
         )
 
-    # The webhook was accepted and one investigation was queued.
+    # The webhook was accepted and its investigation completed.
     assert response.status_code == 202
 
     response_data = response.json()
@@ -154,10 +142,6 @@ async def test_alert_webhook_to_sanitized_report_and_telegram(
     assert coordinator.received_config["configurable"]["thread_id"] == (
         thread_id
     )
-
-    # The output sanitizer removed the control character.
-    assert len(telegram_reports) == 1
-    assert telegram_reports[0] == expected_report
 
     # Verify the incident created by this specific E2E test.
     incident_result = await db_session.execute(
@@ -217,5 +201,109 @@ async def test_alert_webhook_to_sanitized_report_and_telegram(
 
     assert relationship_result.scalar_one_or_none() is not None
 
-    # Telegram must receive exactly the report stored in PostgreSQL.
-    assert telegram_reports[0] == investigation.report
+    # Completion must create a pending notification transactionally.
+    notification_result = await db_session.execute(
+        select(Notification).where(
+            Notification.investigation_id == investigation.id,
+            Notification.notification_type == "investigation_report",
+        )
+    )
+    notification = notification_result.scalar_one()
+
+    assert notification.status == "pending"
+    assert notification.attempts == 0
+    assert notification.sent_at is None
+    assert notification.locked_at is None
+    assert notification.last_error is None
+class FailingCoordinator:
+    async def ainvoke(self, input_data, config=None):
+        raise RuntimeError("Simulated coordinator failure")
+
+
+async def test_alert_webhook_coordinator_failure_is_persisted(
+    db_session,
+    incident_service_factory,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        settings,
+        "security_scanning_enabled",
+        False,
+    )
+
+    app.state.coordinator = FailingCoordinator()
+
+    fingerprint = "e2e-coordinator-failure-001"
+
+    payload = {
+        "receiver": "DevOpsAgent",
+        "status": "firing",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {
+                    "alertname": "KubePodNotReady",
+                    "namespace": "agent-test",
+                },
+                "annotations": {},
+                "startsAt": "2026-12-16T10:00:00Z",
+                "fingerprint": fingerprint,
+            }
+        ],
+    }
+
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/api/v1/alerts",
+            json=payload,
+            headers={
+                "Authorization": (
+                    f"Bearer {settings.alertmanager_webhook_token}"
+                )
+            },
+        )
+
+    assert response.status_code == 202
+
+    response_data = response.json()
+    assert response_data["investigations_queued"] == 1
+
+    thread_id = response_data["thread_id"]
+
+    incident_result = await db_session.execute(
+        select(Incident)
+        .join(
+            IncidentAlert,
+            IncidentAlert.incident_id == Incident.id,
+        )
+        .where(IncidentAlert.fingerprint == fingerprint)
+    )
+    incident = incident_result.scalar_one()
+
+    assert incident.status == "open"
+    assert incident.investigation_status == "failed"
+    assert incident.investigation_thread_id == thread_id
+
+    investigation_result = await db_session.execute(
+        select(Investigation).where(
+            Investigation.thread_id == thread_id
+        )
+    )
+    investigation = investigation_result.scalar_one()
+
+    assert investigation.status == "failed"
+    assert investigation.report is None
+    assert "Simulated coordinator failure" in investigation.error
+
+    notification_result = await db_session.execute(
+        select(Notification).where(
+            Notification.investigation_id == investigation.id
+        )
+    )
+
+    assert notification_result.scalar_one_or_none() is None
