@@ -1,5 +1,6 @@
 
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -246,10 +247,13 @@ async def test_firing_after_resolution_creates_new_incident(
     service = incident_service_factory()
     fingerprint = "lifecycle-reopen-001"
 
+    original_starts_at = "2026-12-16T10:00:00Z"
+    new_starts_at = "2026-12-18T10:00:00Z"
+
     first = await service.process_alert_events([{
         "fingerprint": fingerprint,
         "status": "firing",
-        "startsAt": "2026-12-16T10:00:00Z",
+        "startsAt": original_starts_at,
     }])
 
     original_incident_id = first[fingerprint]
@@ -257,13 +261,13 @@ async def test_firing_after_resolution_creates_new_incident(
     await service.process_alert_events([{
         "fingerprint": fingerprint,
         "status": "resolved",
-        "startsAt": "2026-12-16T10:00:00Z",
+        "startsAt": original_starts_at,
     }])
 
     repeated = await service.process_alert_events([{
         "fingerprint": fingerprint,
         "status": "firing",
-        "startsAt": "2026-12-16T10:00:00Z",
+        "startsAt": new_starts_at,
     }])
 
     assert fingerprint in repeated
@@ -288,6 +292,9 @@ async def test_firing_after_resolution_creates_new_incident(
 
     assert alert is not None
     assert alert.incident_id == new_incident_id
+    assert alert.starts_at == datetime(
+        2026, 12, 18, 10, 0, tzinfo=timezone.utc
+    )
 
 
 @pytest.mark.asyncio
@@ -449,6 +456,7 @@ async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
                         Incident.id.in_(incident_ids)
                     )
                 )
+
 
 @pytest.mark.asyncio
 async def test_resolving_alert_after_completion_preserves_completed_investigation(

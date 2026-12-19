@@ -79,8 +79,12 @@ class IncidentRepository:
         association: IncidentAlert,
         received_at: datetime,
         incident_id: UUID | None = None,
+        starts_at: datetime | None = None,
     ) -> None:
         association.last_received_at = received_at
+
+        if starts_at is not None:
+            association.starts_at = starts_at
 
         if incident_id is not None:
             association.incident_id = incident_id

@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     # Application
     debug: bool = True
     environment: str = "development"
+    reload: bool = True
 
     # LLM providers
     groq_api_key: str | None = None
@@ -68,10 +69,7 @@ class Settings(BaseSettings):
     # security scanning with LLM guard and other 
     security_scanning_enabled: bool = False
     
-    # Application
-    debug: bool = True
-    reload: bool = True
-    #environment: str = "development"
+   
     
     
 settings = Settings()

@@ -301,7 +301,7 @@ async def test_resolved_takes_precedence_over_firing_in_same_batch(
 
     mock_repository.create_incident.assert_not_awaited()
     mock_repository.create_alert_association.assert_not_called()
-    
+
 
 @pytest.mark.asyncio
 async def test_firing_after_resolution_creates_new_incident(
@@ -327,6 +327,10 @@ async def test_firing_after_resolution_creates_new_incident(
         investigation_status="pending",
     )
 
+    new_starts_at = datetime(
+        2026, 12, 18, 10, 0, tzinfo=timezone.utc
+    )
+
     mock_repository.get_alert_association.return_value = association
     mock_repository.get_incident.return_value = resolved_incident
     mock_repository.create_incident.return_value = new_incident
@@ -334,7 +338,7 @@ async def test_firing_after_resolution_creates_new_incident(
     result = await service.process_alert_events([{
         "fingerprint": fingerprint,
         "status": "firing",
-        "startsAt": "2026-12-16T10:00:00Z",
+        "startsAt": "2026-12-18T10:00:00Z",
     }])
 
     assert result == {fingerprint: new_incident_id}
@@ -343,5 +347,6 @@ async def test_firing_after_resolution_creates_new_incident(
 
     mock_repository.update_alert_association.assert_called_once()
     update_kwargs = mock_repository.update_alert_association.call_args.kwargs
+
     assert update_kwargs["incident_id"] == new_incident_id
-    
+    assert update_kwargs["starts_at"] == new_starts_at

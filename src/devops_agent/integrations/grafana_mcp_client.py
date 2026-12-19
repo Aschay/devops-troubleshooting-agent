@@ -37,11 +37,10 @@ async def _get_grafana_tools(allowed_tools: set[str]) -> list[BaseTool]:
     async with adapter:
         tools = await adapter.list_tools()
 
-    return [
-        tool
-        for tool in tools
-        if tool.name in allowed_tools
-    ]
+    selected = [tool for tool in tools if tool.name in allowed_tools]
+    if not selected:
+        raise RuntimeError("Grafana MCP returned none of the expected tools")
+    return selected
 
 
 async def get_prometheus_tools() -> list[BaseTool]:

@@ -107,6 +107,7 @@ class IncidentService:
                                     association,
                                     received_at=received_at,
                                     incident_id=incident.id,
+                                    starts_at=starts_at,
                                 )
                             else:
                                 repository.update_alert_association(

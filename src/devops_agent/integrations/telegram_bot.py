@@ -12,6 +12,7 @@ from telegram.ext import (
     Application,
     CommandHandler,
     ContextTypes,
+    filters,
 )
 
 from devops_agent.core.config import settings
@@ -659,11 +660,13 @@ async def start_telegram_bot() -> None:
         .build()
     )
 
+    only_me = filters.User(user_id=settings.telegram_allowed_user_id)
+
     telegram_application.add_handler(
-        CommandHandler("start", start_command)
+        CommandHandler("start", start_command, filters=only_me)
     )
     telegram_application.add_handler(
-        CommandHandler("help", help_command)
+        CommandHandler("help", help_command, filters=only_me)
     )
 
     await telegram_application.initialize()

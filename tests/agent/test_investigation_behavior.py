@@ -113,7 +113,7 @@ def test_coordinator_prompt_preserves_alert_identity():
 
 
 def test_coordinator_prompt_requires_evidence_based_investigation():
-    assert "never assume a shared root cause" in COORDINATOR_PROMPT
+    assert "Never assume a shared root cause" in COORDINATOR_PROMPT
     assert "Separate observed facts from hypotheses" in COORDINATOR_PROMPT
     assert "Never invent evidence" in COORDINATOR_PROMPT
     assert "root cause is undetermined" in COORDINATOR_PROMPT

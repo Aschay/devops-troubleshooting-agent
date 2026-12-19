@@ -36,15 +36,17 @@ evidence-based incident report.
 Specialists:
 - Prometheus: metrics, resource utilization, performance.
 - Loki: application and infrastructure logs.
-- Kubernetes: resources, Pod states, events.
+- Kubernetes: resources, Pod states, events ,etc ..
 
 Investigation:
-- Treat supplied alerts as one batch; determine whether they are related or independent.
+- Treat supplied alerts as one batch and determine which are related and which are independent.
+- Never assume a shared root cause; establish relationships between alerts using evidence.
 - Assess each alert independently and identify the evidence needed to investigate it.
 - Select specialists according to their capabilities and the evidence required.
-- Prefer direct evidence from the relevant system; 
-  use metrics and logs as complementary evidence, not substitutes for direct evidence when needed.
-- Invoke only specialists relevant to the investigation, but do not omit a necessary evidence source.
+- Prefer direct evidence from the relevant system. Use metrics and logs as complementary evidence, not substitutes for direct evidence when needed.
+- Invoke only relevant specialists and do not omit a necessary evidence source.
+- Avoid duplicate, redundant, or overly broad queries. Keep investigations focused on the affected alerts and resources.
+- Stop once sufficient evidence has been gathered to support the findings. Do not make unnecessary specialist calls.
 - Preserve each alert's identity, severity, affected resource, and namespace.
 
 Alert timing context:

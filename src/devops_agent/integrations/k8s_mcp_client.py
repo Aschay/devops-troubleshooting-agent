@@ -28,8 +28,11 @@ async def get_kubernetes_tools() -> list[BaseTool]:
     async with adapter:
         tools = await adapter.list_tools()
 
-    return [
+    selected = [
         tool
         for tool in tools
         if tool.name in KUBERNETES_TOOL_NAMES
     ]
+    if not selected:
+        raise RuntimeError("Kubernetes MCP returned none of the expected tools")
+    return selected
