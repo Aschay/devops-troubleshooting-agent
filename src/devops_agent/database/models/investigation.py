@@ -46,6 +46,14 @@ class Investigation(Base):
         nullable=True,
     )
 
+    # Fingerprints associated with this investigation at creation time.
+    fingerprints: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
+
     # Number of recovery attempts made for this investigation.
     recovery_attempts: Mapped[int] = mapped_column(
         Integer,

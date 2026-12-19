@@ -94,8 +94,17 @@ async def test_repeated_firing_after_completion_does_not_reinvestigate(
         [incident_id],
         thread_id,
         alertmanager_payload,
+        incidents_to_investigate=result,
     )
     assert claimed == [incident_id]
+
+    investigation = await db_session.scalar(
+        select(Investigation).where(
+            Investigation.thread_id == thread_id
+        )
+    )
+    assert investigation is not None
+    assert investigation.fingerprints == [fingerprint]
 
     await service.complete_investigation(
         incident_ids=[incident_id],
@@ -298,6 +307,67 @@ async def test_firing_after_resolution_creates_new_incident(
 
 
 @pytest.mark.asyncio
+async def test_investigation_preserves_fingerprints_after_alert_reassignment(
+    incident_service_factory, db_session
+):
+    service = incident_service_factory()
+    fingerprint = "lifecycle-fingerprint-reassignment-001"
+    thread_id = "lifecycle-fingerprint-reassignment-thread-001"
+
+    original_payload = [{
+        "fingerprint": fingerprint,
+        "status": "firing",
+        "startsAt": "2026-12-16T10:00:00Z",
+    }]
+
+    original_mapping = await service.process_alert_events(
+        original_payload
+    )
+    original_incident_id = original_mapping[fingerprint]
+
+    claimed = await service.claim_and_start_investigation(
+        [original_incident_id],
+        thread_id,
+        {
+            "status": "firing",
+            "alerts": original_payload,
+        },
+        incidents_to_investigate=original_mapping,
+    )
+    assert claimed == [original_incident_id]
+
+    investigation = await db_session.scalar(
+        select(Investigation).where(
+            Investigation.thread_id == thread_id
+        )
+    )
+    assert investigation is not None
+    assert investigation.fingerprints == [fingerprint]
+
+    await service.process_alert_events([{
+        "fingerprint": fingerprint,
+        "status": "resolved",
+        "startsAt": "2026-12-16T10:00:00Z",
+    }])
+
+    new_mapping = await service.process_alert_events([{
+        "fingerprint": fingerprint,
+        "status": "firing",
+        "startsAt": "2026-12-18T10:00:00Z",
+    }])
+
+    new_incident_id = new_mapping[fingerprint]
+    assert new_incident_id != original_incident_id
+
+    alert = await db_session.get(IncidentAlert, fingerprint)
+    assert alert is not None
+    assert alert.incident_id == new_incident_id
+
+    await db_session.refresh(investigation)
+    assert investigation.fingerprints == [fingerprint]
+
+
+@pytest.mark.asyncio
 async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
     test_engine,
     monkeypatch,
@@ -392,6 +462,9 @@ async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
                     [incident_id],
                     thread_id,
                     alertmanager_payload,
+                    incidents_to_investigate={
+                        fingerprint: incident_id,
+                    },
                 )
                 for thread_id in thread_ids
             ]
@@ -479,6 +552,7 @@ async def test_resolving_alert_after_completion_preserves_completed_investigatio
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": payload},
+        incidents_to_investigate=result,
     )
     assert claimed == [incident_id]
 

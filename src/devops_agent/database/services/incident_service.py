@@ -173,6 +173,7 @@ class IncidentService:
         incident_ids: list[UUID],
         thread_id: str,
         alertmanager_payload: dict[str, Any],
+        incidents_to_investigate: dict[str, UUID],
     ) -> list[UUID]:
         """Atomically claim incidents and create their investigation."""
 
@@ -192,10 +193,20 @@ class IncidentService:
                 if not claimed_ids:
                     return []
 
+                claimed_id_set = set(claimed_ids)
+
+                fingerprints = sorted(
+                    fingerprint
+                    for fingerprint, incident_id
+                    in incidents_to_investigate.items()
+                    if incident_id in claimed_id_set
+                )
+
                 await investigation_repository.create_investigation(
                     claimed_ids,
                     thread_id,
                     alertmanager_payload,
+                    fingerprints=fingerprints,
                 )
 
                 return claimed_ids

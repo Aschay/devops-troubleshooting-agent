@@ -640,6 +640,7 @@ async def receive_alertmanager_webhook(
             incident_ids,
             thread_id,
             alertmanager_payload,
+            incidents_to_investigate=incidents_to_investigate,
         )
     )
 

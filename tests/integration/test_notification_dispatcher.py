@@ -1,4 +1,3 @@
-
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -44,6 +43,7 @@ async def create_pending_notification(
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": alerts},
+        incidents_to_investigate=result,
     )
 
     await service.complete_investigation(
@@ -129,6 +129,69 @@ async def test_dispatch_once_marks_notification_sent(
     assert notification.sent_at is not None
     assert notification.locked_at is None
     assert notification.last_error is None
+
+
+@pytest.mark.asyncio
+async def test_dispatch_preserves_original_alert_after_fingerprint_reassignment(
+    incident_service_factory,
+    db_session,
+    dispatcher_dependencies,
+):
+    service = incident_service_factory()
+
+    fingerprint = "dispatcher-reassigned-001"
+    thread_id = "dispatcher-reassigned-thread-001"
+
+    notification_id, original_alerts = await create_pending_notification(
+        service,
+        db_session,
+        fingerprint,
+        thread_id,
+    )
+
+    incident_alert_result = await db_session.execute(
+        select(IncidentAlert).where(
+            IncidentAlert.fingerprint == fingerprint
+        )
+    )
+    incident_alert = incident_alert_result.scalar_one()
+    original_incident_id = incident_alert.incident_id
+
+    resolved_alert = {
+        **original_alerts[0],
+        "status": "resolved",
+    }
+    await service.process_alert_events([resolved_alert])
+
+    reopened_alert = {
+        **original_alerts[0],
+        "status": "firing",
+    }
+    reopened_result = await service.process_alert_events([reopened_alert])
+
+    new_incident_id = reopened_result[fingerprint]
+
+    await db_session.refresh(incident_alert)
+    assert new_incident_id != original_incident_id
+    assert incident_alert.incident_id == new_incident_id
+
+    dispatcher = dispatcher_module.NotificationDispatcher()
+
+    claimed_count = await dispatcher.dispatch_once()
+
+    notification = await db_session.get(
+        Notification,
+        notification_id,
+    )
+    await db_session.refresh(notification)
+
+    dispatcher_dependencies.assert_awaited_once_with(
+        report="Investigation completed.",
+        alerts=original_alerts,
+    )
+
+    assert claimed_count == 1
+    assert notification.status == "sent"
 
 
 @pytest.mark.asyncio

@@ -7,9 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_agent.database.models import (
-    IncidentAlert,
     Investigation,
-    InvestigationIncident,
     Notification,
 )
 
@@ -81,19 +79,7 @@ class NotificationRepository:
                 "Notification investigation or report is missing."
             )
 
-        statement = (
-            select(IncidentAlert.fingerprint)
-            .join(
-                InvestigationIncident,
-                InvestigationIncident.incident_id == IncidentAlert.incident_id,
-            )
-            .where(
-                InvestigationIncident.investigation_id == investigation.id,
-            )
-        )
-
-        result = await self.session.execute(statement)
-        fingerprints = set(result.scalars().all())
+        fingerprints = set(investigation.fingerprints or [])
 
         payload = investigation.alertmanager_payload or {}
         original_alerts = payload.get("alerts", [])

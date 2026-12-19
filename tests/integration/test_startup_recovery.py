@@ -1,8 +1,7 @@
-
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-
 from contextlib import asynccontextmanager
+import importlib
 
 import pytest
 from sqlalchemy import select
@@ -10,9 +9,8 @@ from sqlalchemy import select
 from devops_agent.api.alerts import recover_running_investigations
 from devops_agent.database.models import Incident, Investigation, Notification
 
-import importlib
-
 main_module = importlib.import_module("devops_agent.main")
+
 
 @pytest.mark.asyncio
 async def test_failed_startup_recovery_leaves_investigation_running(
@@ -41,6 +39,7 @@ async def test_failed_startup_recovery_leaves_investigation_running(
         [incident_id],
         thread_id,
         alertmanager_payload,
+        incidents_to_investigate=result,
     )
 
     assert claimed == [incident_id]
@@ -107,6 +106,7 @@ async def test_completed_checkpoint_is_finalized_without_rerunning_coordinator(
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": alerts},
+        incidents_to_investigate=result,
     )
 
     completed_state = {
@@ -192,6 +192,7 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": alerts},
+        incidents_to_investigate=result,
     )
 
     completed_state = {
@@ -297,6 +298,7 @@ async def test_missing_recovery_payload_marks_investigation_failed(
         [incident_id],
         thread_id,
         None,
+        incidents_to_investigate=result,
     )
 
     checkpointer = SimpleNamespace(
@@ -364,6 +366,7 @@ async def test_recovery_attempt_limit_marks_investigation_and_incident_failed(
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": alerts},
+        incidents_to_investigate=result,
     )
 
     checkpointer = SimpleNamespace(
@@ -422,6 +425,7 @@ async def test_recovery_attempt_limit_marks_investigation_and_incident_failed(
 
     assert incident.status == "open"
     assert incident.investigation_status == "failed"
+
 
 @pytest.mark.asyncio
 async def test_application_lifespan_starts_and_stops_services(monkeypatch):
@@ -514,6 +518,8 @@ async def test_application_lifespan_starts_and_stops_services(monkeypatch):
     assert events.index("telegram_stop") < events.index(
         "checkpointer_close"
     )
+
+
 @pytest.mark.asyncio
 async def test_application_lifespan_cleans_up_when_startup_recovery_fails(
     monkeypatch,

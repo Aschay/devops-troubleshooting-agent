@@ -7,7 +7,6 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devops_agent.database.models import (
-    IncidentAlert,
     Investigation,
     InvestigationIncident,
 )
@@ -22,11 +21,13 @@ class InvestigationRepository:
         incident_ids: list[UUID],
         thread_id: str,
         alertmanager_payload: dict[str, Any],
+        fingerprints: list[str] | None = None,
     ) -> Investigation:
         investigation = Investigation(
             thread_id=thread_id,
             status="running",
             alertmanager_payload=alertmanager_payload,
+            fingerprints=fingerprints or [],
         )
 
         self.session.add(investigation)
@@ -49,15 +50,10 @@ class InvestigationRepository:
             select(
                 Investigation,
                 InvestigationIncident.incident_id,
-                IncidentAlert.fingerprint,
             )
             .outerjoin(
                 InvestigationIncident,
                 InvestigationIncident.investigation_id == Investigation.id,
-            )
-            .outerjoin(
-                IncidentAlert,
-                IncidentAlert.incident_id == InvestigationIncident.incident_id,
             )
             .where(Investigation.status == "running")
             .order_by(Investigation.started_at)
@@ -67,21 +63,18 @@ class InvestigationRepository:
 
         investigations: dict[str, dict[str, Any]] = {}
 
-        for investigation, incident_id, fingerprint in result:
+        for investigation, incident_id in result:
             item = investigations.setdefault(
                 investigation.thread_id,
                 {
                     "investigation": investigation,
                     "incident_ids": set(),
-                    "fingerprints": set(),
+                    "fingerprints": set(investigation.fingerprints or []),
                 },
             )
 
             if incident_id is not None:
                 item["incident_ids"].add(incident_id)
-
-            if fingerprint is not None:
-                item["fingerprints"].add(fingerprint)
 
         return [
             {

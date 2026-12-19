@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 from devops_agent.database.services import incident_service as incident_service_module
 import pytest
@@ -81,6 +80,7 @@ async def test_claim_and_start_investigation_persists_relationships(
         [incident_id],
         thread_id,
         alertmanager_payload,
+        incidents_to_investigate=result,
     )
 
     assert claimed == [incident_id]
@@ -142,6 +142,7 @@ async def test_complete_investigation_persists_report_evidence_and_notification(
         [incident_id],
         thread_id,
         alertmanager_payload,
+        incidents_to_investigate=result,
     )
 
     report = "The investigation completed successfully."
@@ -227,6 +228,7 @@ async def test_fail_investigation_persists_error(
         [incident_id],
         thread_id,
         alertmanager_payload,
+        incidents_to_investigate=result,
     )
 
     error = "Prometheus investigation failed."
@@ -260,6 +262,7 @@ async def test_fail_investigation_persists_error(
     assert investigation.specialist_failures == specialist_failures
     assert investigation.completed_at is not None
 
+
 @pytest.mark.asyncio
 async def test_repeated_completion_does_not_create_duplicate_notification(
     incident_service_factory,
@@ -283,6 +286,7 @@ async def test_repeated_completion_does_not_create_duplicate_notification(
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": alerts},
+        incidents_to_investigate=result,
     )
 
     first_result = await service.complete_investigation(
@@ -319,7 +323,8 @@ async def test_repeated_completion_does_not_create_duplicate_notification(
     assert second_result is False
     assert investigation.report == "Investigation completed."
     assert len(notifications) == 1
-    
+
+
 @pytest.mark.asyncio
 async def test_notification_failure_rolls_back_investigation_completion(
     incident_service_factory,
@@ -344,6 +349,7 @@ async def test_notification_failure_rolls_back_investigation_completion(
         [incident_id],
         thread_id,
         {"status": "firing", "alerts": alerts},
+        incidents_to_investigate=result,
     )
 
     async def fail_create_notification(
@@ -359,7 +365,10 @@ async def test_notification_failure_rolls_back_investigation_completion(
         fail_create_notification,
     )
 
-    with pytest.raises(RuntimeError, match="Simulated notification persistence failure"):
+    with pytest.raises(
+        RuntimeError,
+        match="Simulated notification persistence failure",
+    ):
         await service.complete_investigation(
             incident_ids=[incident_id],
             thread_id=thread_id,
@@ -387,4 +396,4 @@ async def test_notification_failure_rolls_back_investigation_completion(
     assert investigation.status == "running"
     assert investigation.report is None
     assert incident.investigation_status == "running"
-    assert len(notifications) == 0    
+    assert len(notifications) == 0
