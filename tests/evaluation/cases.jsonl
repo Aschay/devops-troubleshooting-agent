@@ -1,6 +1,140 @@
-
-{"case_id":"prometheus_api_error_budget_burn","description":"API server error-budget burn; metrics investigation should be primary.","payload":{"receiver":"DevOpsAgent","status":"firing","groupKey":"evaluation-prometheus","alerts":[{"status":"firing","fingerprint":"eval-prometheus-001","labels":{"alertname":"KubeAPIErrorBudgetBurn","severity":"warning","long":"1d","short":"2h","prometheus":"monitoring/k8s"},"annotations":{"summary":"The Kube API server is burning too much error budget.","description":"The Kube API server is burning too much error budget on cluster ."},"startsAt":"2026-12-19T08:31:08.907Z","endsAt":"0001-01-01T00:00:00Z"}]},"required_specialists":["Prometheus"],"not_expected_specialists":["Kubernetes","Loki"]}
-{"case_id":"kubernetes_image_pull_failure","description":"Pod ImagePullBackOff; inspect the affected Kubernetes resource and events.","payload":{"receiver":"DevOpsAgent","status":"firing","groupKey":"evaluation-kubernetes","alerts":[{"status":"firing","fingerprint":"eval-kubernetes-001","labels":{"alertname":"KubeContainerWaiting","severity":"critical","namespace":"agent-test","pod":"image-pull-test320","container":"test","reason":"ImagePullBackOff","instance":"10.1.1.173:8443","job":"kube-state-metrics","prometheus":"monitoring/k8s","uid":"d039f326-e30a-475c-a91c-3f05a6025811"},"annotations":{"summary":"Pod container waiting longer than 1 hour","description":"pod/image-pull-test320 in namespace agent-test on container test has been in waiting state for longer than 1 hour. (reason: \"ImagePullBackOff\") on cluster ."},"startsAt":"2026-12-19T10:05:11.215Z","endsAt":"0001-01-01T00:00:00Z"}]},"required_specialists":["Kubernetes"],"not_expected_specialists":["Loki"]}
-{"case_id":"loki_application_errors","description":"Synthetic application log errors; investigate logs rather than assuming a Kubernetes resource failure.","payload":{"receiver":"DevOpsAgent","status":"firing","groupKey":"evaluation-loki","alerts":[{"status":"firing","fingerprint":"eval-loki-001","labels":{"alertname":"ApplicationLogErrorsHigh","severity":"warning","namespace":"production","app":"checkout","pod":"checkout-7d9f8c6b5-x2abc"},"annotations":{"summary":"Repeated application ERROR messages detected for checkout."},"startsAt":"2026-12-19T10:00:00Z","endsAt":"0001-01-01T00:00:00Z"}]},"required_specialists":["Loki"],"not_expected_specialists":["Kubernetes"]}
-{"case_id":"related_kubernetes_alerts","description":"Two actual alerts affecting the same Pod; investigate together without assuming two independent causes.","payload":{"receiver":"DevOpsAgent","status":"firing","groupKey":"evaluation-related","alerts":[{"status":"firing","fingerprint":"eval-related-001","labels":{"alertname":"KubeContainerWaiting","severity":"critical","namespace":"agent-test","pod":"image-pull-test320","container":"test","reason":"ImagePullBackOff","instance":"10.1.1.173:8443","job":"kube-state-metrics","prometheus":"monitoring/k8s","uid":"d039f326-e30a-475c-a91c-3f05a6025811"},"annotations":{"summary":"Pod container waiting longer than 1 hour","description":"pod/image-pull-test320 in namespace agent-test on container test has been in waiting state for longer than 1 hour. (reason: \"ImagePullBackOff\") on cluster ."},"startsAt":"2026-12-19T10:05:11.215Z","endsAt":"0001-01-01T00:00:00Z"},{"status":"firing","fingerprint":"eval-related-002","labels":{"alertname":"KubePodNotReady","severity":"warning","namespace":"agent-test","pod":"image-pull-test320","job":"kube-state-metrics","prometheus":"monitoring/k8s"},"annotations":{"summary":"Pod has been in a non-ready state for more than 15 minutes.","description":"Pod agent-test/image-pull-test320 has been in a non-ready state for longer than 15 minutes on cluster ."},"startsAt":"2026-12-19T07:50:41.215Z","endsAt":"0001-01-01T00:00:00Z"}]},"required_specialists":["Kubernetes"],"not_expected_specialists":["Loki"]}
-{"case_id":"independent_kubernetes_and_api_alerts","description":"Two alerts in different areas; preserve their identities and investigate independently.","payload":{"receiver":"DevOpsAgent","status":"firing","groupKey":"evaluation-independent","alerts":[{"status":"firing","fingerprint":"eval-independent-001","labels":{"alertname":"KubeAPIErrorBudgetBurn","severity":"warning","long":"1d","short":"2h","prometheus":"monitoring/k8s"},"annotations":{"summary":"The Kube API server is burning too much error budget.","description":"The Kube API server is burning too much error budget on cluster ."},"startsAt":"2026-12-19T08:31:08.907Z","endsAt":"0001-01-01T00:00:00Z"},{"status":"firing","fingerprint":"eval-independent-002","labels":{"alertname":"KubeContainerWaiting","severity":"critical","namespace":"agent-test","pod":"image-pull-test320","container":"test","reason":"ImagePullBackOff","instance":"10.1.1.173:8443","job":"kube-state-metrics","prometheus":"monitoring/k8s","uid":"d039f326-e30a-475c-a91c-3f05a6025811"},"annotations":{"summary":"Pod container waiting longer than 1 hour","description":"pod/image-pull-test320 in namespace agent-test on container test has been in waiting state for longer than 1 hour. (reason: \"ImagePullBackOff\") on cluster ."},"startsAt":"2026-12-19T10:05:11.215Z","endsAt":"0001-01-01T00:00:00Z"}]},"required_specialists":["Prometheus","Kubernetes"],"not_expected_specialists":["Loki"]}
+{
+  "case_id": "loki_postgres_auth_failure",
+  "description": "Repeated PostgreSQL authentication failures from a workload in agent-test, discoverable through Loki logs.",
+  "required_specialists": ["Loki"],
+  "not_expected_specialists": ["Prometheus"],
+  "payload": {
+    "receiver": "DevOpsAgent",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "ApplicationLogErrors",
+          "namespace": "agent-test",
+          "app": "loki-db-auth-failure",
+          "pod": "loki-db-auth-failure-845dfd59c9-75kms",
+          "container": "db-client",
+          "severity": "critical"
+        },
+        "annotations": {
+          "summary": "Application logs contain repeated errors.",
+          "description": "Investigate the application errors using the available observability data."
+        },
+        "startsAt": "2026-12-19T00:00:00Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://alertmanager:9093",
+        "fingerprint": "loki-postgres-auth-failure-test"
+      }
+    ],
+    "groupLabels": {
+      "namespace": "agent-test"
+    },
+    "commonLabels": {
+      "alertname": "ApplicationLogErrors",
+      "namespace": "agent-test",
+      "app": "loki-db-auth-failure",
+      "severity": "critical"
+    },
+    "commonAnnotations": {
+      "summary": "Application logs contain repeated errors."
+    },
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": "{}:{namespace=\"agent-test\"}"
+  }
+}
+{
+  "case_id": "prometheus_high_cpu_throttling",
+  "description": "A Kubernetes workload in agent-test is experiencing high CPU consumption and CPU throttling, observable through Prometheus metrics.",
+  "required_specialists": ["Prometheus"],
+  "not_expected_specialists": ["Loki", "Kubernetes"],
+  "payload": {
+    "receiver": "DevOpsAgent",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "firing",
+        "labels": {
+          "alertname": "ContainerCPUThrottling",
+          "namespace": "agent-test",
+          "pod": "prometheus-high-cpu-555ccc4bc5-85nfl",
+          "container": "cpu-worker",
+          "severity": "warning"
+        },
+        "annotations": {
+          "summary": "High CPU consumption and throttling detected.",
+          "description": "The prometheus-high-cpu workload is consuming CPU and experiencing CPU throttling."
+        },
+        "startsAt": "2026-12-19T00:00:00Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://alertmanager:9093",
+        "fingerprint": "prometheus-high-cpu-throttling-test"
+      }
+    ],
+    "groupLabels": {
+      "namespace": "agent-test"
+    },
+    "commonLabels": {
+      "alertname": "ContainerCPUThrottling",
+      "namespace": "agent-test",
+      "pod": "prometheus-high-cpu-555ccc4bc5-85nfl",
+      "container": "cpu-worker",
+      "severity": "warning"
+    },
+    "commonAnnotations": {
+      "summary": "High CPU consumption and throttling detected."
+    },
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": "{}:{namespace=\"agent-test\"}"
+  }
+}
+{
+  "case_id": "kubernetes_image_pull_failure",
+  "description": "A pod in agent-test is not becoming ready.",
+  "required_specialists": ["Kubernetes"],
+  "not_expected_specialists": ["Prometheus", "Loki"],
+  "payload": {
+    "receiver": "DevOpsAgent",
+    "status": "firing",
+    "alerts": [
+      {
+        "status": "firing",
+        "fingerprint": "eval-kubernetes-image-pull-001",
+        "labels": {
+          "alertname": "KubeContainerWaiting",
+          "severity": "critical",
+          "namespace": "agent-test",
+          "pod": "image-pull-test320",
+          "container": "test",
+          "reason": "ImagePullBackOff"
+        },
+        "annotations": {
+          "summary": "Container waiting alert.",
+          "description": "The container has been reported in a waiting state."
+        },
+        "startsAt": "2026-12-21T00:00:00Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://alertmanager:9093"
+      }
+    ],
+    "groupLabels": {
+      "namespace": "agent-test"
+    },
+    "commonLabels": {
+      "alertname": "KubeContainerWaiting",
+      "namespace": "agent-test",
+      "pod": "image-pull-test320",
+      "container": "test",
+      "severity": "critical",
+      "reason": "ImagePullBackOff"
+    },
+    "commonAnnotations": {
+      "summary": "Container waiting alert."
+    },
+    "externalURL": "http://alertmanager:9093",
+    "version": "4",
+    "groupKey": "{}:{namespace=\"agent-test\"}"
+  }
+}

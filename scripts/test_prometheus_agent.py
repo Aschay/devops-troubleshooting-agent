@@ -1,5 +1,7 @@
+
 import asyncio
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from devops_agent.agent.subagents.prometheus_agent import (
@@ -15,21 +17,39 @@ def load_payload():
         / "cases.jsonl"
     )
 
-    with cases_file.open(encoding="utf-8") as file:
-        for line in file:
-            case = json.loads(line)
+    content = cases_file.read_text(encoding="utf-8")
+    decoder = json.JSONDecoder()
+    position = 0
 
-            if case["case_id"] == "prometheus_api_error_budget_burn":
-                return case["payload"]
+    while position < len(content):
+        while position < len(content) and content[position].isspace():
+            position += 1
+
+        if position >= len(content):
+            break
+
+        if content.startswith("//", position):
+            newline = content.find("\n", position)
+            position = len(content) if newline == -1 else newline + 1
+            continue
+
+        case, position = decoder.raw_decode(content, position)
+
+        if case["case_id"] == "prometheus_high_cpu_throttling":
+            return case["payload"]
 
     raise ValueError(
-        "Evaluation case 'prometheus_api_error_budget_burn' not found"
+        "Evaluation case 'prometheus_high_cpu_throttling' not found."
     )
 
 
 async def main():
     agent = await create_prometheus_agent()
     payload = load_payload()
+
+    payload["alerts"][0]["startsAt"] = (
+        datetime.now(timezone.utc).isoformat()
+    )
 
     specialist_incident = (
         "Investigate this Alertmanager notification:\n\n"
@@ -38,36 +58,39 @@ async def main():
 
     response = await agent.ainvoke({
         "messages": [
-            {
-                "role": "user",
-                "content": specialist_incident,
-            }
+            {"role": "user", "content": specialist_incident}
         ]
     })
 
     messages = response["messages"]
 
-    tool_calls = []
-    tool_results = []
+    print("\n=== Full Agent Message History ===")
 
-    for message in messages:
-        for call in getattr(message, "tool_calls", []):
-            tool_calls.append({
-                "tool": call.get("name"),
-                "args": call.get("args", {}),
-            })
+    for index, message in enumerate(messages):
+        print(f"\n--- Message {index + 1} ---")
+        print(f"Type: {type(message).__name__}")
+        print(f"Role: {getattr(message, 'type', None)}")
 
-        if message.type == "tool":
-            tool_results.append({
-                "tool": getattr(message, "name", None),
-                "content": message.content,
-            })
+        tool_calls = getattr(message, "tool_calls", None)
 
-    print("\n=== Prometheus Tool Calls ===")
-    print(json.dumps(tool_calls, indent=2, default=str))
+        if tool_calls:
+            print("Tool calls:")
+            print(json.dumps(
+                tool_calls,
+                indent=2,
+                default=str,
+            ))
 
-    print("\n=== Prometheus Tool Results ===")
-    print(json.dumps(tool_results, indent=2, default=str))
+        tool_call_id = getattr(message, "tool_call_id", None)
+        if tool_call_id:
+            print(f"Tool call ID: {tool_call_id}")
+
+        tool_name = getattr(message, "name", None)
+        if tool_name:
+            print(f"Tool name: {tool_name}")
+
+        print("Content:")
+        print(message.content)
 
     print("\n=== Final Investigation Report ===")
     print(messages[-1].content)

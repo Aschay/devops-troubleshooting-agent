@@ -1,46 +1,55 @@
 
 import asyncio
 import json
+from datetime import datetime, timezone
+from pathlib import Path
 
 from devops_agent.agent.subagents.kubernetes_agent import (
     create_kubernetes_agent,
 )
-from tests.evaluation.test_llm_judge import (
-    evaluate_investigation_quality,
-)
+
+
+def load_payload():
+    cases_file = (
+        Path(__file__).resolve().parents[1]
+        / "tests"
+        / "evaluation"
+        / "cases.jsonl"
+    )
+
+    content = cases_file.read_text(encoding="utf-8")
+    decoder = json.JSONDecoder()
+    position = 0
+
+    while position < len(content):
+        while position < len(content) and content[position].isspace():
+            position += 1
+
+        if position >= len(content):
+            break
+
+        if content.startswith("//", position):
+            newline = content.find("\n", position)
+            position = len(content) if newline == -1 else newline + 1
+            continue
+
+        case, position = decoder.raw_decode(content, position)
+
+        if case["case_id"] == "kubernetes_image_pull_failure":
+            return case["payload"]
+
+    raise ValueError(
+        "Evaluation case 'kubernetes_image_pull_failure' not found."
+    )
 
 
 async def main():
     agent = await create_kubernetes_agent()
+    payload = load_payload()
 
-    payload = {
-        "receiver": "DevOpsAgent",
-        "status": "firing",
-        "groupKey": "evaluation-kubernetes",
-        "alerts": [
-            {
-                "status": "firing",
-                "fingerprint": "eval-kubernetes-001",
-                "labels": {
-                    "alertname": "KubeContainerWaiting",
-                    "severity": "critical",
-                    "namespace": "agent-test",
-                    "pod": "image-pull-test320",
-                    "container": "test",
-                    "reason": "ImagePullBackOff",
-                },
-                "annotations": {
-                    "summary": (
-                        "Container is waiting because its image "
-                        "cannot be pulled."
-                    )
-                },
-                "startsAt": "2026-12-18T13:58:08.907Z",
-                "endsAt": "0001-01-01T00:00:00Z",
-                "generatorURL": "http://prometheus.example/graph",
-            }
-        ],
-    }
+    payload["alerts"][0]["startsAt"] = (
+        datetime.now(timezone.utc).isoformat()
+    )
 
     specialist_incident = (
         "Investigate this Alertmanager notification:\n\n"
@@ -49,58 +58,36 @@ async def main():
 
     response = await agent.ainvoke({
         "messages": [
-            {
-                "role": "user",
-                "content": specialist_incident,
-            }
+            {"role": "user", "content": specialist_incident}
         ]
     })
 
     messages = response["messages"]
-    report = messages[-1].content
 
     tool_calls = []
     tool_results = []
 
     for message in messages:
-        for call in getattr(message, "tool_calls", []):
+        for tool_call in getattr(message, "tool_calls", []) or []:
             tool_calls.append({
-                "specialist": "Kubernetes",
-                "tool": call.get("name"),
-                "args": call.get("args", {}),
+                "tool": tool_call.get("name"),
+                "args": tool_call.get("args"),
             })
 
-        if message.type == "tool":
+        if getattr(message, "type", None) == "tool":
             tool_results.append({
                 "tool": getattr(message, "name", None),
                 "content": message.content,
             })
 
-    class EvaluationRun:
-        outputs = {
-            "report": report,
-            "tool_calls": tool_calls,
-            "tool_results": tool_results,
-            "specialist_failures": [],
-        }
+    print("\n=== Kubernetes Tool Calls ===")
+    print(json.dumps(tool_calls, indent=2, default=str))
 
-    class EvaluationExample:
-        inputs = {"payload": payload}
-        outputs = {
-            "required_specialists": ["Kubernetes"],
-            "not_expected_specialists": ["Prometheus", "Loki"],
-        }
+    print("\n=== Kubernetes Tool Results ===")
+    print(json.dumps(tool_results, indent=2, default=str))
 
-    print("\n=== Kubernetes Investigation ===")
-    print(report)
-
-    print("\n=== LLM Judge ===")
-    result = await evaluate_investigation_quality(
-        EvaluationRun(),
-        EvaluationExample(),
-    )
-
-    print(json.dumps(result, indent=2, default=str))
+    print("\n=== Final Investigation Report ===")
+    print(messages[-1].content)
 
 
 if __name__ == "__main__":

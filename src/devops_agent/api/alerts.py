@@ -501,9 +501,10 @@ async def recover_running_investigations(
                     )
 
                 if snapshot.next:
-                    alert_context = await incident_service.get_alert_context(
-                        fingerprints
-                    )
+                    # Removed: do not reload alert context during checkpoint recovery.
+                    # alert_context = await incident_service.get_alert_context(
+                    #     fingerprints
+                    # )
 
                     recovery_attempt = (
                         await incident_service.reserve_investigation_recovery(
@@ -525,10 +526,11 @@ async def recover_running_investigations(
                         snapshot.next,
                     )
 
-                    await coordinator.aupdate_state(
-                        config,
-                        {"alert_context": alert_context},
-                    )
+                    # Removed: do not update the existing checkpoint state.
+                    # await coordinator.aupdate_state(
+                    #     config,
+                    #     {"alert_context": alert_context},
+                    # )
 
                     await coordinator.ainvoke(
                         None,

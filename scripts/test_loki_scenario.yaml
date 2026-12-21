@@ -1,0 +1,35 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki-db-auth-failure
+  namespace: agent-test
+  labels:
+    app: loki-db-auth-failure
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: loki-db-auth-failure
+  template:
+    metadata:
+      labels:
+        app: loki-db-auth-failure
+    spec:
+      containers:
+        - name: db-client
+          image: postgres:17.11-bookworm
+          command:
+            - /bin/bash
+            - -c
+            - |
+              while true; do
+                echo "Attempting PostgreSQL connection..."
+                PGPASSWORD=wrong-password psql \
+                  -h postgres.monitoring.svc.cluster.local \
+                  -p 5432 \
+                  -U wrong-user \
+                  -d dev_db \
+                  -c "SELECT 1;"
+                sleep 10
+              done

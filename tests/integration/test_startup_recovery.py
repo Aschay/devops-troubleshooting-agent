@@ -237,7 +237,8 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
 
     checkpointer.aget_tuple.assert_awaited_once()
     assert coordinator.aget_state.await_count == 2
-    coordinator.aupdate_state.assert_awaited_once()
+    #coordinator.aupdate_state.assert_awaited_once()
+    coordinator.aupdate_state.assert_not_awaited()
     coordinator.ainvoke.assert_awaited_once()
 
     invoke_args = coordinator.ainvoke.await_args
