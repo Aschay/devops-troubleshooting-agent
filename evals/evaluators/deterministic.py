@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -55,6 +56,23 @@ def _check(
 
 def _normalise(value: Any) -> str:
     return str(value).lower().strip()
+
+
+def _normalise_timestamp(value: str) -> str:
+    """Normalize equivalent ISO timestamps to the same UTC representation."""
+
+    try:
+        timestamp = datetime.fromisoformat(
+            value.replace("Z", "+00:00")
+        )
+
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+
+        return timestamp.astimezone(timezone.utc).isoformat()
+
+    except ValueError:
+        return _normalise(value)
 
 
 def _flatten(value: Any) -> str:
@@ -262,14 +280,30 @@ def _evaluate_specialist_context(
         missing = {}
 
         for category, expected_values in facts.items():
-            absent = sorted(
-                value
-                for value in expected_values
-                if _normalise(value) not in input_text
-            )
+            absent = []
+
+            for value in expected_values:
+                if category == "timestamps":
+                    expected = _normalise_timestamp(value)
+                    actual_timestamps = re.findall(
+                        r"\d{4}-\d{2}-\d{2}T"
+                        r"\d{2}:\d{2}:\d{2}"
+                        r"(?:\.\d+)?"
+                        r"(?:Z|[+-]\d{2}:\d{2})?",
+                        _flatten(actual_input),
+                    )
+
+                    if not any(
+                        _normalise_timestamp(actual) == expected
+                        for actual in actual_timestamps
+                    ):
+                        absent.append(value)
+
+                elif _normalise(value) not in input_text:
+                    absent.append(value)
 
             if absent:
-                missing[category] = absent
+                missing[category] = sorted(absent)
 
         checks.append(
             _check(
