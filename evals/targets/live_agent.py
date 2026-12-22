@@ -203,7 +203,6 @@ class SpecialistToolCapture:
                     interaction["error"] = content
 
 
-
 class CapturingSpecialistAgent:
     """Proxy a specialist agent without changing its implementation."""
 
@@ -315,10 +314,10 @@ def _build_incident_message(payload: dict[str, Any]) -> str:
 
 def _build_alert_context(
     alerts: list[dict[str, Any]],
-) -> dict[str, dict[str, str]]:
-    """Build specialist timing context from the original alert payload."""
+) -> dict[str, dict[str, Any]]:
+    """Build specialist context from the original Alertmanager payload."""
 
-    alert_context: dict[str, dict[str, str]] = {}
+    alert_context: dict[str, dict[str, Any]] = {}
 
     for alert in alerts:
         fingerprint = alert.get("fingerprint")
@@ -343,8 +342,15 @@ def _build_alert_context(
         except ValueError:
             continue
 
+        labels = alert.get("labels", {})
+        annotations = alert.get("annotations", {})
+
         alert_context[fingerprint] = {
             "starts_at": normalized,
+            "labels": labels if isinstance(labels, dict) else {},
+            "annotations": (
+                annotations if isinstance(annotations, dict) else {}
+            ),
         }
 
     return alert_context
@@ -354,7 +360,6 @@ def _extract_coordinator_tool_calls(
     response: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Extract coordinator-to-specialist calls from coordinator messages."""
-
     calls = []
 
     for message in response.get("messages", []):
@@ -374,7 +379,6 @@ def _extract_specialist_reports(
     response: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Extract specialist reports returned to the coordinator."""
-
     reports = []
 
     for message in response.get("messages", []):
@@ -408,7 +412,6 @@ def _extract_specialist_reports(
 
 def _extract_final_report(response: dict[str, Any]) -> str:
     """Extract the final coordinator report."""
-
     messages = response.get("messages", [])
 
     if not messages:
@@ -431,7 +434,6 @@ def _build_specialist_invocations(
     actual_invocations: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Associate coordinator specialist selections with actual inputs."""
-
     actual_by_name: dict[str, list[dict[str, Any]]] = {}
 
     for invocation in actual_invocations:
@@ -474,7 +476,6 @@ async def run_devops_agent(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Run a real incident through the existing DevOps Assistant."""
-
     payload = _require_dict(payload, "Alertmanager payload")
     alerts = _require_list(payload.get("alerts"), "alerts")
 
@@ -550,7 +551,6 @@ def _build_execution_record(
     duration_seconds: float,
 ) -> dict[str, Any]:
     """Validate and normalize the live agent result."""
-
     raw_result = _require_dict(raw_result, "agent result")
 
     report = raw_result.get("coordinator_report")
@@ -598,7 +598,6 @@ async def run_live_case(
     agent_runner: AgentRunner = run_devops_agent,
 ) -> dict[str, Any]:
     """Execute one dataset case against the live DevOps Assistant."""
-
     case = _require_dict(case, "case")
 
     case_id = case.get("case_id")
