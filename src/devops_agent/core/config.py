@@ -23,12 +23,15 @@ class Settings(BaseSettings):
     #remote LLM models used
     coordinator_model: str = "openai/gpt-oss-20b"
     prometheus_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
-    loki_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    #loki_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    #loki_model: str = "z-ai/glm-5.3:free"
+    loki_model: str ="nvidia/nemotron-3.5-lightning:free"
     kubernetes_model: str = "command-a-03-2025"
     # LLM providers per agent
     coordinator_provider: str = "groq"
     prometheus_provider: str = "nvidia"
-    loki_provider: str = "nvidia"
+    #loki_provider: str = "nvidia"
+    loki_provider: str = "openrouter"
     kubernetes_provider: str = "cohere"
 
     # Local LLM

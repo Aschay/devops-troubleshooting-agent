@@ -29,7 +29,7 @@ MAX_MESSAGE_LENGTH = 3500
 
 
 BOT_INTRODUCTION = (
-    "<b>DevOps Alert Assistant</b>\n"
+    "<b>DevOps Assistant</b>\n"
     "<i>Automated infrastructure alert investigation</i>\n\n"
     "I investigate infrastructure alerts by coordinating specialized "
     "agents that collect evidence from:\n"
@@ -504,7 +504,7 @@ def _build_messages(
     )
 
     header = (
-        "<b>DevOps Alert Assistant</b>\n"
+        "<b>DevOps Assistant</b>\n"
         "<i>Automated, read-only infrastructure investigation</i>\n\n"
         "<b>Status:</b> Investigation completed\n"
         f"<b>Generated:</b> {html.escape(generated_at)}\n\n"
@@ -513,7 +513,7 @@ def _build_messages(
     )
 
     continuation_header = (
-        "<b>DevOps Alert Assistant</b>\n"
+        "<b>DevOps Assistant</b>\n"
         "<i>Incident Investigation Report — continued</i>\n\n"
     )
 

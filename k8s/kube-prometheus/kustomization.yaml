@@ -204,3 +204,90 @@ patches:
         path: /spec/groups/8/rules/0
       - op: remove
         path: /spec/groups/7/rules/0   
+  
+
+  # Fix CPUThrottlingHigh for cAdvisor metrics without Kubernetes labels.
+  - target:
+      group: monitoring.coreos.com
+      version: v1
+      kind: PrometheusRule
+      name: kubernetes-monitoring-rules
+      namespace: monitoring
+    patch: |-
+      - op: replace
+        path: /spec/groups/1/rules/7/expr
+        value: |
+          (
+            topk by (cluster, namespace, pod, container, instance) (1,
+              label_replace(
+                increase(
+                  container_cpu_cfs_throttled_periods_total{
+                    job="kubelet",
+                    metrics_path="/metrics/cadvisor",
+                    id=~".*/[a-f0-9]{64}$"
+                  }[5m]
+                ),
+                "container_id", "$1", "id", ".*/([a-f0-9]{64})$"
+              )
+              * on (container_id) group_left (namespace, pod, container)
+              max by (container_id, namespace, pod, container) (
+                label_replace(
+                  kube_pod_container_info{
+                    container_id!="",
+                    container!="",
+                    pod!=""
+                  },
+                  "container_id", "$1",
+                  "container_id", ".*://([a-fA-F0-9]+)"
+                )
+              )
+            )
+          )
+          /
+          (
+            topk by (cluster, namespace, pod, container, instance) (1,
+              label_replace(
+                increase(
+                  container_cpu_cfs_periods_total{
+                    job="kubelet",
+                    metrics_path="/metrics/cadvisor",
+                    id=~".*/[a-f0-9]{64}$"
+                  }[5m]
+                ),
+                "container_id", "$1", "id", ".*/([a-f0-9]{64})$"
+              )
+              * on (container_id) group_left (namespace, pod, container)
+              max by (container_id, namespace, pod, container) (
+                label_replace(
+                  kube_pod_container_info{
+                    container_id!="",
+                    container!="",
+                    pod!=""
+                  },
+                  "container_id", "$1",
+                  "container_id", ".*://([a-fA-F0-9]+)"
+                )
+              )
+            )
+          )
+          > (25 / 100)
+  # Allow Loki Ruler to send alerts to Alertmanager.
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: alertmanager-main
+      namespace: monitoring
+    patch: |-
+      - op: add
+        path: /spec/ingress/-
+        value:
+          from:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: loki
+                  app.kubernetes.io/instance: loki
+          ports:
+            - port: 9093
+              protocol: TCP
+              

@@ -1,0 +1,96 @@
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-single-binary-rules-fake
+  namespace: monitoring
+data:
+  loki-production-rules.yaml: |
+    groups:
+      - name: loki-production-alerts
+        interval: 1m
+        rules:
+          - alert: LokiServiceErrors
+            expr: |
+              sum by (cluster, namespace, service_name) (
+                count_over_time(
+                  {namespace=~".+", service_name=~".+"}
+                  |~ "(?i)(^|[[:space:]])level=(error|err)([[:space:]]|$)"
+                  [5m]
+                )
+              ) >= 10
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Repeated application errors"
+              description: "Service {{ $labels.service_name }} in namespace {{ $labels.namespace }} has produced at least 10 explicitly marked error log entries in 5 minutes."
+
+          - alert: LokiDependencyFailures
+            expr: |
+              sum by (cluster, namespace, service_name) (
+                count_over_time(
+                  {namespace=~".+", service_name=~".+", service_name!="loki"}
+                  |~ "(?i)(connection refused|connection timed out|connection timeout|authentication failed|password authentication failed|no route to host|name or service not known|temporary failure in name resolution|service unavailable)"
+                  [5m]
+                )
+              ) >= 3
+            for: 3m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Repeated dependency connection failures"
+              description: "Service {{ $labels.service_name }} in namespace {{ $labels.namespace }} has produced at least 3 dependency failure messages in 5 minutes."
+
+          - alert: LokiCriticalErrors
+            expr: |
+              sum by (cluster, namespace, service_name) (
+                count_over_time(
+                  {namespace=~".+", service_name=~".+"}
+                  |~ "(?i)(^|[[:space:]])level=(critical|panic)([[:space:]]|$)"
+                  [5m]
+                )
+              ) >= 1
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Critical application error"
+              description: "Service {{ $labels.service_name }} in namespace {{ $labels.namespace }} has emitted an explicitly marked critical or panic log entry."
+
+          - alert: LokiHighHTTP5xxRate
+            expr: |
+              (
+                sum by (cluster, namespace, service_name) (
+                  rate(
+                    {namespace=~".+", service_name=~".+"}
+                    | logfmt
+                    | status=~"5[0-9][0-9]"
+                    [5m]
+                  )
+                )
+                /
+                sum by (cluster, namespace, service_name) (
+                  rate(
+                    {namespace=~".+", service_name=~".+"}
+                    | logfmt
+                    | status=~"[2-5][0-9][0-9]"
+                    [5m]
+                  )
+                )
+              ) > 0.05
+              and on (cluster, namespace, service_name)
+              sum by (cluster, namespace, service_name) (
+                count_over_time(
+                  {namespace=~".+", service_name=~".+"}
+                  | logfmt
+                  | status=~"[2-5][0-9][0-9]"
+                  [5m]
+                )
+              ) >= 10
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "High HTTP 5xx error rate"
+              description: "Service {{ $labels.service_name }} in namespace {{ $labels.namespace }} has returned HTTP 5xx responses for more than 5% of at least 10 HTTP responses over 5 minutes."

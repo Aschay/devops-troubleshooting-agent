@@ -2,34 +2,60 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: loki-db-auth-failure
+  name: loki-http-500
   namespace: agent-test
-  labels:
-    app: loki-db-auth-failure
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: loki-db-auth-failure
+      app: loki-http-500
   template:
     metadata:
       labels:
-        app: loki-db-auth-failure
+        app: loki-http-500
+        service_name: loki-http-500
     spec:
       containers:
-        - name: db-client
-          image: postgres:17.11-bookworm
+        - name: http-server
+          image: python:3.12-alpine
           command:
-            - /bin/bash
+            - python
+            - -u
             - -c
             - |
-              while true; do
-                echo "Attempting PostgreSQL connection..."
-                PGPASSWORD=wrong-password psql \
-                  -h postgres.monitoring.svc.cluster.local \
-                  -p 5432 \
-                  -U wrong-user \
-                  -d dev_db \
-                  -c "SELECT 1;"
-                sleep 10
-              done
+              from http.server import BaseHTTPRequestHandler, HTTPServer
+
+              class Handler(BaseHTTPRequestHandler):
+                  def do_POST(self):
+                      self.send_response(500)
+                      self.end_headers()
+                      self.wfile.write(b"Internal Server Error")
+                      print(
+                          f'method=POST path={self.path} status=500 error=internal_server_error',
+                          flush=True
+                      )
+
+                  def log_message(self, *args):
+                      pass
+
+              HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+          ports:
+            - name: http
+              containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-http-500
+  namespace: agent-test
+spec:
+  selector:
+    app: loki-http-500
+  ports:
+    - port: 8080
+      targetPort: http
+## declencher loki alert 
+# for i in $(seq 1 20); do
+#   curl -s -o /dev/null -w "HTTP %{http_code}\n" \
+#     -X POST http://localhost:8080/checkout
+# done

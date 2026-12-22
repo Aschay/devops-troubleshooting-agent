@@ -1,4 +1,3 @@
----
 # Source: loki/templates/serviceaccount.yaml
 apiVersion: v1
 kind: ServiceAccount
@@ -26,7 +25,6 @@ metadata:
     app.kubernetes.io/version: "3.7.10"
 data:
   config.yaml: |
-    
     auth_enabled: false
     bloom_build:
       builder:
@@ -81,7 +79,11 @@ data:
     query_range:
       align_queries_with_step: true
     ruler:
+      alertmanager_url: http://alertmanager-main.monitoring.svc.cluster.local:9093
+      enable_alertmanager_v2: true
       storage:
+        local:
+          directory: /etc/loki/rules
         type: local
       wal:
         dir: /var/loki/ruler-wal
@@ -173,7 +175,6 @@ spec:
       targetPort: grpc
       protocol: TCP
   selector:
-    
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
     app.kubernetes.io/component: "single-binary"
@@ -212,7 +213,6 @@ spec:
       targetPort: grpc
       protocol: TCP
   selector:
-    
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki
     app.kubernetes.io/component: "single-binary"
@@ -249,7 +249,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: "loki"
-  namespace: "monitoring"
+  namespace: monitoring
   labels:
     helm.sh/chart: loki-21.3.1
     app.kubernetes.io/name: loki
@@ -314,6 +314,9 @@ spec:
         - name: runtime-config
           configMap:
             name: loki-runtime
+        - name: rules-fake
+          configMap:
+            name: loki-single-binary-rules-fake
       containers:
         - name: loki
           image: docker.io/grafana/loki:3.7.10
@@ -374,6 +377,9 @@ spec:
               mountPath: /var/loki
             - name: temp
               mountPath: /tmp
+            - name: rules-fake
+              mountPath: /etc/loki/rules/fake
+              readOnly: true
   volumeClaimTemplates:
     - apiVersion: v1
       kind: PersistentVolumeClaim
@@ -431,8 +437,7 @@ spec:
     - alert: LokiRequestLatency
       annotations:
         description: '{{ $labels.app_instance }} {{ $labels.job }} {{ $labels.route }} is experiencing {{ printf "%.2f" $value }}s 99th percentile latency.
-
-          '
+        '
         summary: Loki request error latency is high.
       expr: cluster_namespace_job_route:loki_request_duration_seconds:99quantile{route!~"(?i).*tail.*|/schedulerpb.SchedulerForQuerier/QuerierLoop"} > 1
       for: 15m
@@ -442,8 +447,7 @@ spec:
     - alert: LokiTooManyCompactorsRunning
       annotations:
         description: '{{ $labels.app_instance }} {{ $labels.namespace }} has had {{ printf "%.0f" $value }} compactors running for more than 5m. Only one compactor should run at a time.
-
-          '
+        '
         summary: Loki deployment is running more than one compactor.
       expr: sum(loki_boltdb_shipper_compactor_running) by (app_instance, namespace) > 1
       for: 5m
@@ -453,12 +457,11 @@ spec:
     - alert: LokiCompactorHasNotSuccessfullyRunCompaction
       annotations:
         description: '{{ $labels.app_instance }} {{ $labels.namespace }} has not run compaction in the last 3 hours since the last compaction. This may indicate a problem with the compactor.
-
-          '
+        '
         summary: Loki compaction has not run in the last 3 hours since the last compaction.
       expr: |-
         # The "last successful run" metric is updated even if the compactor owns no tenants,
-        # so this alert correctly doesn't fire if compactor has nothing to do.
+        # so this alert correctly doesn't fire if the compactor has nothing to do.
         min (
           time() - (loki_boltdb_shipper_compact_tables_operation_last_successful_run_timestamp_seconds{} > 0)
         )
@@ -471,12 +474,11 @@ spec:
     - alert: LokiCompactorHasNotSuccessfullyRunCompaction
       annotations:
         description: '{{ $labels.app_instance }} {{ $labels.namespace }} has not run compaction in the last 3h since startup. This may indicate a problem with the compactor.
-
-          '
+        '
         summary: Loki compaction has not run in the last 3h since startup.
       expr: |-
         # The "last successful run" metric is updated even if the compactor owns no tenants,
-        # so this alert correctly doesn't fire if compactor has nothing to do.
+        # so this alert correctly doesn't fire if the compactor has nothing to do.
         max(
           max_over_time(
             loki_boltdb_shipper_compact_tables_operation_last_successful_run_timestamp_seconds{}[3h]
@@ -487,6 +489,7 @@ spec:
       labels:
         severity: critical
         app_instance: "loki"
+
 ---
 # Source: loki/templates/monitoring/rules/loki_rules.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -539,10 +542,6 @@ spec:
       record: cluster_job_route:loki_request_duration_seconds:avg
       labels:
         app_instance: "loki"
-    - expr: sum(rate(loki_request_duration_seconds_bucket[1m])) by (le, app_instance, job, route)
-      record: cluster_job_route:loki_request_duration_seconds_bucket:sum_rate
-      labels:
-        app_instance: "loki"
     - expr: sum(rate(loki_request_duration_seconds_sum[1m])) by (app_instance, job, route)
       record: cluster_job_route:loki_request_duration_seconds_sum:sum_rate
       labels:
@@ -575,6 +574,7 @@ spec:
       record: cluster_namespace_job_route:loki_request_duration_seconds_count:sum_rate
       labels:
         app_instance: "loki"
+
 ---
 # Source: loki/templates/monitoring/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
