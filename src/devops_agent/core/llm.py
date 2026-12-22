@@ -43,8 +43,8 @@ def get_llm(role: str):
             model=model,
             api_key=settings.nvidia_api_key,
             temperature=0,
-            max_tokens=4096,
-            reasoning_budget=2048,
+            #max_tokens=4096,
+            #reasoning_budget=2048,
             chat_template_kwargs={"enable_thinking": True},
         )
 
@@ -53,9 +53,9 @@ def get_llm(role: str):
             model=model,
             api_key=settings.openrouter_api_key,
             temperature=0,
-            max_tokens=4096,
-            reasoning={"effort": "high"},
-            max_retries=2,
+            #max_tokens=4096,
+            #reasoning={"effort": "high"},
+            #max_retries=2,
         )
 
     if provider == "cohere":
