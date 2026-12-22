@@ -67,6 +67,18 @@ def _message_content(message: Any) -> str:
     return str(content)
 
 
+def _without_summary(annotations: Any) -> dict[str, Any]:
+    """Remove summary annotations from evaluation agent input."""
+    if not isinstance(annotations, dict):
+        return {}
+
+    return {
+        key: value
+        for key, value in annotations.items()
+        if key != "summary"
+    }
+
+
 class TokenUsageCapture:
     """Aggregate token usage reported by coordinator and specialists."""
 
@@ -294,14 +306,24 @@ def capture_specialist_tool_calls(
 
 
 def _build_incident_message(payload: dict[str, Any]) -> str:
-    """Build the same untrusted incident message used by the API."""
+    """Build the untrusted incident message without summary hints."""
 
     incident_payload = {
         "receiver": payload.get("receiver"),
         "groupKey": payload.get("groupKey"),
         "commonLabels": payload.get("commonLabels", {}),
-        "commonAnnotations": payload.get("commonAnnotations", {}),
-        "alerts": payload["alerts"],
+        "commonAnnotations": _without_summary(
+            payload.get("commonAnnotations", {})
+        ),
+        "alerts": [
+            {
+                **alert,
+                "annotations": _without_summary(
+                    alert.get("annotations", {})
+                ),
+            }
+            for alert in payload["alerts"]
+        ],
     }
 
     return (
@@ -315,7 +337,7 @@ def _build_incident_message(payload: dict[str, Any]) -> str:
 def _build_alert_context(
     alerts: list[dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    """Build specialist context from the original Alertmanager payload."""
+    """Build specialist context without summary annotation hints."""
 
     alert_context: dict[str, dict[str, Any]] = {}
 
@@ -343,13 +365,12 @@ def _build_alert_context(
             continue
 
         labels = alert.get("labels", {})
-        annotations = alert.get("annotations", {})
 
         alert_context[fingerprint] = {
             "starts_at": normalized,
             "labels": labels if isinstance(labels, dict) else {},
-            "annotations": (
-                annotations if isinstance(annotations, dict) else {}
+            "annotations": _without_summary(
+                alert.get("annotations", {})
             ),
         }
 
