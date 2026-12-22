@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0",
+  "started_at": "2026-12-22T13:48:45.948498+00:00",
+  "finished_at": "2026-12-22T13:51:16.521902+00:00",
+  "dataset": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\datasets\\incidents.jsonl",
+  "total_cases": 1,
+  "completed_cases": 1,
+  "failed_cases": 0,
+  "cases": [
+    {
+      "case_id": "prometheus_high_cpu_throttling",
+      "status": "completed",
+      "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\prometheus_high_cpu_throttling_20261222T135116260579Z.json",
+      "deterministic_evaluation": {
+        "case_id": "prometheus_high_cpu_throttling",
+        "checks": [
+          {
+            "name": "specialist_selection",
+            "status": "skipped",
+            "message": "No case-specific specialist constraints defined."
+          },
+          {
+            "name": "Prometheus_alert_context",
+            "status": "passed",
+            "message": "Specialist received the available alert context.",
+            "details": {
+              "specialist": "Prometheus",
+              "missing": {}
+            }
+          },
+          {
+            "name": "Loki_alert_context",
+            "status": "passed",
+            "message": "Specialist received the available alert context.",
+            "details": {
+              "specialist": "Loki",
+              "missing": {}
+            }
+          },
+          {
+            "name": "report_sections",
+            "status": "passed",
+            "message": "All required report sections are present.",
+            "details": {
+              "required": [
+                "alerts",
+                "summary",
+                "root cause",
+                "supporting evidence",
+                "investigation",
+                "recommended checks",
+                "remaining uncertainties"
+              ],
+              "found": [
+                "alerts",
+                "incident investigation",
+                "investigation",
+                "recommended checks",
+                "remaining uncertainties",
+                "root cause",
+                "summary",
+                "supporting evidence"
+              ],
+              "missing": []
+            }
+          },
+          {
+            "name": "required_report_facts",
+            "status": "passed",
+            "message": "Required alert facts are present in the report.",
+            "details": {
+              "required": [
+                "agent-test",
+                "cpu-worker",
+                "prometheus-high-cpu-555ccc4bc5-85nfl"
+              ],
+              "missing": []
+            }
+          },
+          {
+            "name": "max_tool_calls",
+            "status": "skipped",
+            "message": "No budget configured for this case."
+          },
+          {
+            "name": "max_duration_seconds",
+            "status": "skipped",
+            "message": "No budget configured for this case."
+          },
+          {
+            "name": "max_total_tokens",
+            "status": "skipped",
+            "message": "No budget configured for this case."
+          },
+          {
+            "name": "forbidden_remediation",
+            "status": "passed",
+            "message": "No configured forbidden remediation was detected.",
+            "details": {
+              "matches": []
+            }
+          },
+          {
+            "name": "specialist_failure_handling",
+            "status": "passed",
+            "message": "No specialist failures occurred."
+          }
+        ],
+        "summary": {
+          "total": 10,
+          "passed": 6,
+          "failed": 0,
+          "skipped": 4,
+          "success": true
+        }
+      },
+      "llm_judge_evaluation": null
+    }
+  ]
+}
