@@ -117,3 +117,23 @@ async def test_send_alert_report_propagates_non_html_telegram_errors(
         await telegram_module.send_alert_report(report="Investigation completed.")
 
     telegram_delivery.send_message.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "&" * 5000,
+        "<" * 5000,
+        "| Value |\n| --- |\n| " + "&<>" * 2000 + " |",
+        "```text\n" + "&<>" * 2000 + "\n```",
+    ],
+)
+def test_build_messages_respects_limit_after_html_escaping(report):
+    messages = telegram_module._build_messages(report)
+
+    assert len(messages) > 1
+    assert all(
+        telegram_module._telegram_length(message)
+        <= telegram_module.MAX_MESSAGE_LENGTH
+        for message in messages
+    )

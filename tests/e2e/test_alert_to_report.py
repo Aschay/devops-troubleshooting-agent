@@ -2,8 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from devops_agent.api import alerts as alerts_api
 from devops_agent.core.config import settings
 from devops_agent.database.models import (
     Incident,
@@ -461,3 +462,80 @@ async def test_alert_webhook_rejects_unauthorized_request():
     assert response.status_code == 401
     assert response.json()["detail"] == "Unauthorized"
     assert response.headers["www-authenticate"] == "Bearer"
+    
+async def test_invalid_alert_rejects_entire_webhook_without_persisting(
+    db_session,
+    monkeypatch,
+):
+    async def unexpected_process_alert_events(alerts):
+        pytest.fail(
+            "process_alert_events must not run when webhook validation fails."
+        )
+
+    monkeypatch.setattr(
+        alerts_api.incident_service,
+        "process_alert_events",
+        unexpected_process_alert_events,
+    )
+
+    counts_before = {
+        "incidents": await db_session.scalar(
+            select(func.count()).select_from(Incident)
+        ),
+        "incident_alerts": await db_session.scalar(
+            select(func.count()).select_from(IncidentAlert)
+        ),
+        "investigations": await db_session.scalar(
+            select(func.count()).select_from(Investigation)
+        ),
+    }
+
+    payload = {
+        "receiver": "DevOpsAgent",
+        "status": "firing",
+        "alerts": [
+            {
+                "fingerprint": "e2e-validation-valid-001",
+                "startsAt": "2026-12-16T10:00:00Z",
+                "labels": {"alertname": "KubePodNotReady"},
+                "annotations": {},
+            },
+            {
+                "status": "firing",
+                "fingerprint": "e2e-validation-invalid-001",
+                "startsAt": "2026-12-16T10:00:00",
+                "labels": {"alertname": "KubeContainerWaiting"},
+                "annotations": {},
+            },
+        ],
+    }
+
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(
+        transport=transport,
+        base_url="http://test",
+    ) as client:
+        response = await client.post(
+            "/api/v1/alerts",
+            json=payload,
+            headers={
+                "Authorization": f"Bearer {settings.alertmanager_webhook_token}",
+            },
+        )
+
+    assert response.status_code == 422
+
+    counts_after = {
+        "incidents": await db_session.scalar(
+            select(func.count()).select_from(Incident)
+        ),
+        "incident_alerts": await db_session.scalar(
+            select(func.count()).select_from(IncidentAlert)
+        ),
+        "investigations": await db_session.scalar(
+            select(func.count()).select_from(Investigation)
+        ),
+    }
+
+    assert counts_after == counts_before    

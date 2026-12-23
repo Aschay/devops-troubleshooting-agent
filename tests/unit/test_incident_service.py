@@ -95,6 +95,59 @@ def test_parse_invalid_timestamp_returns_none(value):
 
 
 # ------------------------------------------------------------------
+# Service input validation
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "alert",
+    [
+        {
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        },
+        {
+            "fingerprint": "",
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        },
+        {
+            "fingerprint": "f" * 256,
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        },
+        {
+            "fingerprint": "invalid-status",
+            "status": "pending",
+            "startsAt": "2026-12-16T10:00:00Z",
+        },
+        {
+            "fingerprint": "invalid-starts-at",
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00",
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_invalid_alert_event_is_rejected_before_database_access(
+    service,
+    monkeypatch,
+    alert,
+):
+    def unexpected_database_access():
+        pytest.fail("Database must not be accessed for invalid alert input.")
+
+    monkeypatch.setattr(
+        service_module,
+        "AsyncSessionFactory",
+        unexpected_database_access,
+    )
+
+    with pytest.raises(ValueError):
+        await service.process_alert_events([alert])
+
+
+# ------------------------------------------------------------------
 # Alert lifecycle
 # ------------------------------------------------------------------
 

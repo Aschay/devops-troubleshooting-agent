@@ -8,9 +8,19 @@ from devops_agent.api.alerts import (
 )
 from devops_agent.core.config import settings
 
-# ------------------------------------------------------------------
-# Alertmanager webhook payload validation
-# ------------------------------------------------------------------
+
+def _valid_alert(**overrides):
+    alert = {
+        "status": "firing",
+        "fingerprint": "test-fingerprint",
+        "startsAt": "2026-12-16T10:00:00Z",
+        "labels": {
+            "alertname": "KubePodNotReady",
+            "namespace": "agent-test",
+        },
+    }
+    alert.update(overrides)
+    return alert
 
 
 def test_valid_webhook_payload_is_accepted():
@@ -18,17 +28,7 @@ def test_valid_webhook_payload_is_accepted():
         "status": "firing",
         "receiver": "DevOpsAgent",
         "groupKey": "{}:{alertname='KubePodNotReady'}",
-        "alerts": [
-            {
-                "status": "firing",
-                "fingerprint": "test-fingerprint",
-                "startsAt": "2026-12-16T10:00:00Z",
-                "labels": {
-                    "alertname": "KubePodNotReady",
-                    "namespace": "agent-test",
-                },
-            }
-        ],
+        "alerts": [_valid_alert()],
     }
 
     webhook = AlertmanagerWebhook.model_validate(payload)
@@ -39,6 +39,26 @@ def test_valid_webhook_payload_is_accepted():
     assert len(webhook.alerts) == 1
 
 
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        "",
+        "pending",
+        "unknown",
+        1,
+    ],
+)
+def test_invalid_top_level_status_is_rejected(status):
+    with pytest.raises(ValidationError):
+        AlertmanagerWebhook.model_validate(
+            {
+                "status": status,
+                "alerts": [],
+            }
+        )
+
+
 def test_missing_status_is_rejected():
     with pytest.raises(ValidationError):
         AlertmanagerWebhook.model_validate({"alerts": []})
@@ -46,6 +66,17 @@ def test_missing_status_is_rejected():
 
 def test_alerts_default_to_empty_list():
     webhook = AlertmanagerWebhook.model_validate({"status": "firing"})
+
+    assert webhook.alerts == []
+
+
+def test_empty_alerts_list_is_accepted():
+    webhook = AlertmanagerWebhook.model_validate(
+        {
+            "status": "resolved",
+            "alerts": [],
+        }
+    )
 
     assert webhook.alerts == []
 
@@ -98,6 +129,19 @@ def test_unknown_webhook_fields_are_preserved():
     assert webhook.model_extra["custom_field"] == "custom-value"
 
 
+def test_unknown_alert_fields_are_preserved():
+    webhook = AlertmanagerWebhook.model_validate(
+        {
+            "status": "firing",
+            "alerts": [
+                _valid_alert(customAlertField="custom-value"),
+            ],
+        }
+    )
+
+    assert webhook.alerts[0]["customAlertField"] == "custom-value"
+
+
 def test_non_dictionary_alert_entry_is_rejected():
     with pytest.raises(ValidationError):
         AlertmanagerWebhook.model_validate(
@@ -106,6 +150,146 @@ def test_non_dictionary_alert_entry_is_rejected():
                 "alerts": ["invalid-alert"],
             }
         )
+
+
+@pytest.mark.parametrize(
+    "fingerprint",
+    [
+        None,
+        "",
+        " ",
+        "f" * 256,
+        123,
+    ],
+)
+def test_invalid_fingerprint_is_rejected(fingerprint):
+    with pytest.raises(ValidationError):
+        AlertmanagerWebhook.model_validate(
+            {
+                "status": "firing",
+                "alerts": [
+                    _valid_alert(fingerprint=fingerprint),
+                ],
+            }
+        )
+
+
+def test_missing_fingerprint_is_rejected():
+    alert = _valid_alert()
+    del alert["fingerprint"]
+
+    with pytest.raises(ValidationError):
+        AlertmanagerWebhook.model_validate(
+            {
+                "status": "firing",
+                "alerts": [alert],
+            }
+        )
+
+
+def test_maximum_length_fingerprint_is_accepted():
+    fingerprint = "f" * 255
+
+    webhook = AlertmanagerWebhook.model_validate(
+        {
+            "status": "firing",
+            "alerts": [
+                _valid_alert(fingerprint=fingerprint),
+            ],
+        }
+    )
+
+    assert webhook.alerts[0]["fingerprint"] == fingerprint
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        "",
+        "pending",
+        "unknown",
+        1,
+    ],
+)
+def test_invalid_per_alert_status_is_rejected(status):
+    with pytest.raises(ValidationError):
+        AlertmanagerWebhook.model_validate(
+            {
+                "status": "firing",
+                "alerts": [
+                    _valid_alert(status=status),
+                ],
+            }
+        )
+
+
+def test_missing_per_alert_status_uses_webhook_status():
+    webhook = AlertmanagerWebhook.model_validate(
+        {
+            "status": "resolved",
+            "alerts": [
+                _valid_alert_without_status(),
+            ],
+        }
+    )
+
+    # Validation must not mutate the original alert dictionary.
+    assert "status" not in webhook.alerts[0]
+
+
+def _valid_alert_without_status():
+    alert = _valid_alert()
+    del alert["status"]
+    return alert
+
+
+@pytest.mark.parametrize(
+    "starts_at",
+    [
+        None,
+        "",
+        "invalid-timestamp",
+        "2026-12-16T10:00:00",
+        123,
+    ],
+)
+def test_invalid_starts_at_is_rejected(starts_at):
+    with pytest.raises(ValidationError):
+        AlertmanagerWebhook.model_validate(
+            {
+                "status": "firing",
+                "alerts": [
+                    _valid_alert(startsAt=starts_at),
+                ],
+            }
+        )
+
+
+def test_missing_starts_at_is_rejected():
+    alert = _valid_alert()
+    del alert["startsAt"]
+
+    with pytest.raises(ValidationError):
+        AlertmanagerWebhook.model_validate(
+            {
+                "status": "firing",
+                "alerts": [alert],
+            }
+        )
+
+
+def test_timezone_aware_timestamp_with_offset_is_accepted():
+    webhook = AlertmanagerWebhook.model_validate(
+        {
+            "status": "firing",
+            "alerts": [
+                _valid_alert(startsAt="2026-12-16T11:00:00+01:00"),
+            ],
+        }
+    )
+
+    assert len(webhook.alerts) == 1
 
 
 # ------------------------------------------------------------------

@@ -1,6 +1,7 @@
 import html
 import logging
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -64,8 +65,12 @@ def _telegram_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-def _split_text(text: str, max_length: int) -> list[str]:
-    """Split plain text without exceeding a UTF-16 length limit."""
+def _split_text(
+    text: str,
+    max_length: int,
+    measure: Callable[[str], int] = _telegram_length,
+) -> list[str]:
+    """Split text without exceeding a supplied measurement limit."""
 
     if max_length <= 0:
         raise ValueError("max_length must be positive")
@@ -77,7 +82,7 @@ def _split_text(text: str, max_length: int) -> list[str]:
     current = ""
 
     for part in re.findall(r"\S+\s*", text):
-        if _telegram_length(part) > max_length:
+        if measure(part) > max_length:
             if current:
                 chunks.append(current)
                 current = ""
@@ -85,7 +90,7 @@ def _split_text(text: str, max_length: int) -> list[str]:
             piece = ""
 
             for char in part:
-                if _telegram_length(piece + char) > max_length:
+                if measure(piece + char) > max_length:
                     if piece:
                         chunks.append(piece)
                     piece = char
@@ -97,7 +102,7 @@ def _split_text(text: str, max_length: int) -> list[str]:
 
             continue
 
-        if _telegram_length(current + part) <= max_length:
+        if measure(current + part) <= max_length:
             current += part
         else:
             if current:
@@ -196,7 +201,14 @@ def _format_line_bounded(line: str, max_length: int) -> list[str]:
 
     logger.warning("Report line exceeds the Telegram chunk limit; splitting it")
 
-    return [_format_inline(part) for part in _split_text(line, max_length)]
+    return [
+        _format_inline(part)
+        for part in _split_text(
+            line,
+            max_length,
+            measure=lambda value: _telegram_length(_format_inline(value)),
+        )
+    ]
 
 
 def _build_alert_metadata(
@@ -337,8 +349,11 @@ def _is_markdown_table_separator(line: str) -> bool:
     return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
 
 
-def _format_markdown_table(lines: list[str]) -> list[str]:
-    """Convert Markdown table rows into readable Telegram entries."""
+def _format_markdown_table(
+    lines: list[str],
+    max_length: int,
+) -> list[str]:
+    """Convert Markdown table rows into bounded Telegram entries."""
 
     if len(lines) < 2:
         return []
@@ -346,20 +361,26 @@ def _format_markdown_table(lines: list[str]) -> list[str]:
     headers = _split_markdown_table_row(lines[0])
     formatted: list[str] = []
 
-    for line in lines[2:]:
+    for line in lines[1:]:
         values = _split_markdown_table_row(line)
 
         if not any(values):
             continue
 
-        fields = [
-            f"  {_format_inline(header)}: {_format_inline(value)}"
-            for header, value in zip(headers, values)
-            if value
-        ]
+        # Display the first column as the entry's bullet.
+        formatted.extend(
+            _format_line_bounded(f"• {values[0]}", max_length)
+        )
 
-        if fields:
-            formatted.append(f"• {_format_inline(values[0])}\n" + "\n".join(fields[1:]))
+        # Display remaining columns as readable key-value lines.
+        for header, value in zip(headers[1:], values[1:]):
+            if value:
+                formatted.extend(
+                    _format_line_bounded(
+                        f"  {header}: {value}",
+                        max_length,
+                    )
+                )
 
     return formatted
 
@@ -376,12 +397,17 @@ def _format_code_block(code: str, max_length: int) -> list[str]:
     fragments: list[str] = []
     current = ""
 
-    # Split by characters rather than words to preserve every whitespace
-    # character, including indentation, spaces, and newlines.
+    # Measure escaped code so HTML entities cannot exceed the limit.
+    # Split by characters to preserve indentation and whitespace.
     for char in code:
-        if _telegram_length(current + char) > content_limit:
+        escaped_length = _telegram_length(
+            html.escape(current + char, quote=False)
+        )
+
+        if escaped_length > content_limit:
             if current:
                 fragments.append(current)
+
             current = char
         else:
             current += char
@@ -390,7 +416,8 @@ def _format_code_block(code: str, max_length: int) -> list[str]:
         fragments.append(current)
 
     return [
-        f"<pre>{html.escape(fragment, quote=False)}</pre>" for fragment in fragments
+        f"<pre>{html.escape(fragment, quote=False)}</pre>"
+        for fragment in fragments
     ]
 
 
@@ -447,7 +474,9 @@ def _format_report(report: str, max_block_length: int) -> list[str]:
                 table_lines.append(table_line)
                 index += 1
 
-            blocks.extend(_format_markdown_table(table_lines))
+            blocks.extend(
+                _format_markdown_table(table_lines, max_block_length)
+            )
             continue
 
         if not line.strip():

@@ -1,7 +1,7 @@
 import json
 import logging
 import secrets
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import (
@@ -12,10 +12,13 @@ from fastapi import (
     HTTPException,
     Request,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from devops_agent.core.config import settings
-from devops_agent.database.services.incident_service import IncidentService
+from devops_agent.database.services.incident_service import (
+    IncidentService,
+    parse_alert_starts_at,
+)
 from devops_agent.services.investigation_sanitizer import (
     sanitize_investigation_output,
     validate_and_sanitize_failure,
@@ -48,7 +51,7 @@ async def verify_alertmanager_token(
 
 
 class AlertmanagerWebhook(BaseModel):
-    status: str
+    status: Literal["firing", "resolved"]
     alerts: list[dict[str, Any]] = Field(default_factory=list)
     receiver: str | None = None
     group_key: str | None = Field(default=None, alias="groupKey")
@@ -59,6 +62,39 @@ class AlertmanagerWebhook(BaseModel):
     )
 
     model_config = {"populate_by_name": True, "extra": "allow"}
+
+    @model_validator(mode="after")
+    def validate_alert_events(self) -> "AlertmanagerWebhook":
+        for index, alert in enumerate(self.alerts):
+            fingerprint = alert.get("fingerprint")
+
+            if (
+                not isinstance(fingerprint, str)
+                or not fingerprint.strip()
+                or len(fingerprint) > 255
+            ):
+                raise ValueError(
+                    f"alerts[{index}].fingerprint must be a non-empty string "
+                    "of at most 255 characters."
+                )
+
+            alert_status = alert.get("status", self.status)
+
+            if (
+                not isinstance(alert_status, str)
+                or alert_status not in {"firing", "resolved"}
+            ):
+                raise ValueError(
+                    f"alerts[{index}].status must be 'firing' or 'resolved'."
+                )
+
+            if parse_alert_starts_at(alert.get("startsAt")) is None:
+                raise ValueError(
+                    f"alerts[{index}].startsAt must be a valid "
+                    "timezone-aware timestamp."
+                )
+
+        return self
 
 
 def _build_incident_message(
@@ -263,7 +299,7 @@ async def _record_investigation_failure(
             error=str(exc),
             specialist_failures=raw_failures,
         )
-    except Exception as validation_exc: # noqa: BLE001
+    except Exception as validation_exc:  # noqa: BLE001
         logger.error(
             "Investigation failure output validation failed: "
             "incidents=%s thread=%s error_type=%s",
@@ -284,7 +320,7 @@ async def _record_investigation_failure(
             error=sanitized_error,
             specialist_failures=sanitized_failures,
         )
-    except Exception as persistence_exc: # noqa: BLE001
+    except Exception as persistence_exc:  # noqa: BLE001
         logger.error(
             "Failed to persist investigation failure: "
             "incidents=%s thread=%s error_type=%s",
@@ -362,7 +398,7 @@ async def _investigate_alerts(
             incident_ids,
             thread_id,
         )
-    except Exception as exc:  
+    except Exception as exc: 
         logger.exception(
             "Investigation result finalization failed; leaving it running "
             "for recovery: incidents=%s thread=%s error_type=%s",

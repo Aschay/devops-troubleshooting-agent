@@ -41,27 +41,42 @@ class IncidentService:
         self,
         alerts: list[dict[str, Any]],
     ) -> dict[str, UUID]:
-        """Persist alert lifecycle changes and return pending incidents."""
+        """Persist validated alert lifecycle changes and return pending incidents."""
 
         incidents_to_investigate: dict[str, UUID] = {}
         parsed_alerts: dict[str, tuple[str, datetime, dict[str, Any]]] = {}
 
-        for alert in alerts:
+        # Validate the complete batch before opening a database transaction.
+        for index, alert in enumerate(alerts):
+            if not isinstance(alert, dict):
+                raise TypeError(f"alerts[{index}] must be an object.")
+
             fingerprint = alert.get("fingerprint")
+
+            if (
+                not isinstance(fingerprint, str)
+                or not fingerprint.strip()
+                or len(fingerprint) > 255
+            ):
+                raise ValueError(
+                    f"alerts[{index}].fingerprint must be a non-empty string "
+                    "of at most 255 characters."
+                )
+
             status = alert.get("status")
+
+            if not isinstance(status, str) or status not in {"firing", "resolved"}:
+                raise ValueError(
+                    f"alerts[{index}].status must be 'firing' or 'resolved'."
+                )
+
             starts_at = parse_alert_starts_at(alert.get("startsAt"))
 
-            if not fingerprint or status not in {"firing", "resolved"}:
-                continue
-
             if starts_at is None:
-                logger.warning(
-                    "Skipping alert with missing or invalid startsAt: "
-                    "fingerprint=%s status=%s",
-                    fingerprint,
-                    status,
+                raise ValueError(
+                    f"alerts[{index}].startsAt must be a valid "
+                    "timezone-aware timestamp."
                 )
-                continue
 
             current = parsed_alerts.get(fingerprint)
 

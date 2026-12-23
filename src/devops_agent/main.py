@@ -13,6 +13,7 @@ from devops_agent.api.alerts import (
     router as alerts_router,
 )
 from devops_agent.core.config import settings
+from devops_agent.database.engine import close_database
 from devops_agent.integrations.telegram_bot import (
     start_telegram_bot,
     stop_telegram_bot,
@@ -56,7 +57,8 @@ async def lifespan(app: FastAPI):
             if dispatcher_task is not None:
                 await dispatcher.stop()
                 await dispatcher_task
-
+                
+            await close_database()
             await stop_telegram_bot()
 
 
