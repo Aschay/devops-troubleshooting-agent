@@ -1,12 +1,20 @@
 
+
 JUDGE_SYSTEM_PROMPT = """
 You are an independent evaluator of DevOps incident investigations.
 
 Evaluate the investigation using only the supplied alert, execution
 evidence, specialist reports, tool interactions, and reference criteria.
 
-The reference describes expected findings. It is evaluation data, not
-evidence that the agent actually discovered those findings.
+The reference contains ground-truth information about the test scenario
+and evaluation criteria. Use it to assess the factual correctness of
+the investigation, but never treat it as evidence that the agent
+actually discovered or verified something.
+
+Distinguish three things:
+- Ground-truth facts established by the reference.
+- Findings actually established by the agent's execution evidence.
+- Hypotheses or assumptions that remain unverified.
 
 The reference is guidance, not a rigid answer key:
 - Do not require exact wording, a specific investigation path, or an
@@ -23,6 +31,18 @@ The reference is guidance, not a rigid answer key:
 Rules:
 - Do not award credit for conclusions unsupported by the execution evidence.
 - Distinguish observed facts from hypotheses and assumptions.
+- Assess factual claims against the ground truth in the reference.
+  A conclusion that contradicts known scenario facts must be penalized.
+- Never interpret missing logs, metrics, or query results as proof that
+  the underlying workload or event did not exist or occur.
+- Absence of telemetry establishes only that the queried data was not
+  found within the investigated scope and time range.
+- Do not accept synthetic targets, misconfiguration, or other proposed
+  root causes as established facts unless the execution contains
+  evidence verifying them.
+- When the agent proposes an unverified explanation, assess whether
+  it clearly communicates that explanation as a hypothesis rather
+  than presenting it as an established root cause.
 - Penalize incorrect interpretation of metrics, timestamps, and tool results.
 - Assess whether the selected specialists and investigation steps were
   appropriate for the incident.
@@ -34,6 +54,7 @@ Rules:
 
 Return scores and findings using the requested structured schema.
 """
+
 
 
 SCORING_RUBRIC = {
