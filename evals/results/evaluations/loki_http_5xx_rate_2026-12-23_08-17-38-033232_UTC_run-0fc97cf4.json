@@ -1,39 +1,27 @@
 {
   "schema_version": "1.0",
-  "started_at": "2026-12-22T14:23:28.314761+00:00",
-  "finished_at": "2026-12-22T14:26:07.164746+00:00",
-  "dataset": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\datasets\\incidents.jsonl",
+  "mode": "live",
+  "suite": "deterministic",
+  "started_at": "2026-12-23T08:17:38.014210+00:00",
   "total_cases": 1,
   "completed_cases": 1,
   "failed_cases": 0,
   "cases": [
     {
-      "case_id": "prometheus_high_cpu_throttling",
+      "case_id": "loki_http_5xx_rate",
       "status": "completed",
-      "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\prometheus_high_cpu_throttling_20261222T142607135718Z.json",
+      "execution_id": "af20839f",
+      "source_run_id": "0fc97cf4",
+      "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\loki_http_5xx_rate_2026-12-23_08-17-38-012517_UTC_exec-af20839f.json",
       "deterministic_evaluation": {
-        "case_id": "prometheus_high_cpu_throttling",
+        "case_id": "loki_http_5xx_rate",
         "checks": [
           {
-            "name": "specialist_selection",
-            "status": "skipped",
-            "message": "No case-specific specialist constraints defined."
-          },
-          {
-            "name": "Prometheus_alert_context",
+            "name": "Loki_alert_context",
             "status": "passed",
             "message": "Specialist received the available alert context.",
             "details": {
-              "specialist": "Prometheus",
-              "missing": {}
-            }
-          },
-          {
-            "name": "Kubernetes_alert_context",
-            "status": "passed",
-            "message": "Specialist received the available alert context.",
-            "details": {
-              "specialist": "Kubernetes",
+              "specialist": "Loki",
               "missing": {}
             }
           },
@@ -70,27 +58,37 @@
             "message": "Required alert facts are present in the report.",
             "details": {
               "required": [
-                "agent-test",
-                "cpu-worker",
-                "prometheus-high-cpu-555ccc4bc5-85nfl"
+                "agent-test"
               ],
               "missing": []
             }
           },
           {
             "name": "max_tool_calls",
-            "status": "skipped",
-            "message": "No budget configured for this case."
+            "status": "passed",
+            "message": "tool_call_count is within budget.",
+            "details": {
+              "actual": 12,
+              "limit": 100
+            }
           },
           {
             "name": "max_duration_seconds",
-            "status": "skipped",
-            "message": "No budget configured for this case."
+            "status": "passed",
+            "message": "duration_seconds is within budget.",
+            "details": {
+              "actual": 97.412,
+              "limit": 10000
+            }
           },
           {
             "name": "max_total_tokens",
-            "status": "skipped",
-            "message": "No budget configured for this case."
+            "status": "passed",
+            "message": "total_tokens is within budget.",
+            "details": {
+              "actual": 80060,
+              "limit": 11000000
+            }
           },
           {
             "name": "forbidden_remediation",
@@ -107,14 +105,17 @@
           }
         ],
         "summary": {
-          "total": 10,
-          "passed": 6,
+          "total": 8,
+          "passed": 8,
           "failed": 0,
-          "skipped": 4,
+          "skipped": 0,
           "success": true
         }
       },
-      "llm_judge_evaluation": null
+      "deterministic_evaluation_id": "dfd83d31",
+      "deterministic_evaluation_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\evaluations\\loki_http_5xx_rate_2026-12-23_08-17-38-016364_UTC_eval-dfd83d31.json"
     }
-  ]
+  ],
+  "run_id": "0fc97cf4",
+  "finished_at": "2026-12-23T08:17:38.033232+00:00"
 }

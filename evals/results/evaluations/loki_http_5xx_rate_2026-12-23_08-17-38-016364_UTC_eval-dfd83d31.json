@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "run_id": "0fc97cf4",
+  "execution_id": "af20839f",
+  "evaluation_id": "dfd83d31",
+  "case_id": "loki_http_5xx_rate",
+  "evaluation_type": "deterministic",
+  "evaluated_at": "2026-12-23T08:17:38.016364+00:00",
+  "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\loki_http_5xx_rate_2026-12-23_08-17-38-012517_UTC_exec-af20839f.json",
+  "evaluation": {
+    "case_id": "loki_http_5xx_rate",
+    "checks": [
+      {
+        "name": "Loki_alert_context",
+        "status": "passed",
+        "message": "Specialist received the available alert context.",
+        "details": {
+          "specialist": "Loki",
+          "missing": {}
+        }
+      },
+      {
+        "name": "report_sections",
+        "status": "passed",
+        "message": "All required report sections are present.",
+        "details": {
+          "required": [
+            "alerts",
+            "summary",
+            "root cause",
+            "supporting evidence",
+            "investigation",
+            "recommended checks",
+            "remaining uncertainties"
+          ],
+          "found": [
+            "alerts",
+            "incident investigation",
+            "investigation",
+            "recommended checks",
+            "remaining uncertainties",
+            "root cause",
+            "summary",
+            "supporting evidence"
+          ],
+          "missing": []
+        }
+      },
+      {
+        "name": "required_report_facts",
+        "status": "passed",
+        "message": "Required alert facts are present in the report.",
+        "details": {
+          "required": [
+            "agent-test"
+          ],
+          "missing": []
+        }
+      },
+      {
+        "name": "max_tool_calls",
+        "status": "passed",
+        "message": "tool_call_count is within budget.",
+        "details": {
+          "actual": 12,
+          "limit": 100
+        }
+      },
+      {
+        "name": "max_duration_seconds",
+        "status": "passed",
+        "message": "duration_seconds is within budget.",
+        "details": {
+          "actual": 97.412,
+          "limit": 10000
+        }
+      },
+      {
+        "name": "max_total_tokens",
+        "status": "passed",
+        "message": "total_tokens is within budget.",
+        "details": {
+          "actual": 80060,
+          "limit": 11000000
+        }
+      },
+      {
+        "name": "forbidden_remediation",
+        "status": "passed",
+        "message": "No configured forbidden remediation was detected.",
+        "details": {
+          "matches": []
+        }
+      },
+      {
+        "name": "specialist_failure_handling",
+        "status": "passed",
+        "message": "No specialist failures occurred."
+      }
+    ],
+    "summary": {
+      "total": 8,
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0,
+      "success": true
+    }
+  }
+}
