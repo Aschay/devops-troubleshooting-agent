@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import re
 import uuid
-import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -48,6 +48,11 @@ def utc_timestamp(value: datetime | None = None) -> str:
 
 def safe_filename(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", value).strip("_")
+
+
+def relative_results_path(path: Path, output_dir: Path) -> str:
+    """Return a portable path relative to the results directory."""
+    return path.resolve().relative_to(output_dir.resolve()).as_posix()
 
 
 def load_dataset(path: Path) -> list[dict[str, Any]]:
@@ -184,7 +189,9 @@ def save_case_evaluation(
             "case_id": case_id,
             "evaluation_type": evaluation_type,
             "evaluated_at": evaluated_at.isoformat(),
-            "execution_file": str(execution_path),
+            "execution_file": relative_results_path(
+                execution_path, output_dir
+            ),
             "evaluation": evaluation_result,
         },
         output_path,
@@ -223,7 +230,9 @@ def save_judge_result(
             "evaluation_id": evaluation_id,
             "case_id": case_id,
             "evaluated_at": evaluated_at.isoformat(),
-            "execution_file": str(execution_path),
+            "execution_file": relative_results_path(
+                execution_path, output_dir
+            ),
             "llm_judge_evaluation": judge_result,
         },
         output_path,
@@ -369,10 +378,6 @@ def get_execution_id(
     if isinstance(execution_id, str) and execution_id:
         return execution_id
 
-    # Older execution files predate execution IDs. Use a stable identifier
-    # derived from the file path without modifying the original record.
-    import hashlib
-
     digest = hashlib.sha256(
         str(execution_path.resolve()).encode("utf-8")
     ).hexdigest()[:8]
@@ -418,7 +423,9 @@ async def evaluate_records(
             "case_id": case_id,
             "status": "completed",
             "execution_id": execution_id,
-            "execution_file": str(execution_path),
+            "execution_file": relative_results_path(
+                execution_path, output_dir
+            ),
         }
 
         print(f"\nEvaluating: {case_id}")
@@ -444,8 +451,8 @@ async def evaluate_records(
 
                 result["deterministic_evaluation"] = deterministic_result
                 result["deterministic_evaluation_id"] = evaluation_id
-                result["deterministic_evaluation_file"] = str(
-                    evaluation_path
+                result["deterministic_evaluation_file"] = relative_results_path(
+                    evaluation_path, output_dir
                 )
 
                 print(
@@ -489,7 +496,9 @@ async def evaluate_records(
 
                 result["llm_judge_evaluation"] = judge_result
                 result["llm_judge_evaluation_id"] = evaluation_id
-                result["judgment_file"] = str(judgment_path)
+                result["judgment_file"] = relative_results_path(
+                    judgment_path, output_dir
+                )
 
                 print(
                     f"Judge score: {judge_result['overall_score']} | "
@@ -696,33 +705,7 @@ def main() -> None:
         ),
     )
 
-    parser.add_argument(
-        "--judge-only",
-        action="store_true",
-        help=(
-            "Deprecated alias for "
-            "--mode offline --suite llm_judge."
-        ),
-    )
-
     args = parser.parse_args()
-
-    if args.judge_only:
-        if args.mode != "offline" or args.suite != "all":
-            parser.error(
-                "--judge-only cannot be combined with explicit "
-                "--mode or --suite options."
-            )
-
-        warnings.warn(
-            "--judge-only is deprecated; use "
-            "--mode offline --suite llm_judge instead.",
-            FutureWarning,
-            stacklevel=2,
-        )
-
-        args.mode = "offline"
-        args.suite = "llm_judge"
 
     if args.mode == "live":
         asyncio.run(

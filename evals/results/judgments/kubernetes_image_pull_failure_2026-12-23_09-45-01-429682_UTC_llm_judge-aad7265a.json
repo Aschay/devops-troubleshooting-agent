@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "execution_id": "b549288c",
+  "evaluation_id": "aad7265a",
+  "case_id": "kubernetes_image_pull_failure",
+  "evaluated_at": "2026-12-23T09:45:01.429682+00:00",
+  "execution_file": "executions/kubernetes_image_pull_failure_2026-12-23_08-58-30-522587_UTC_exec-b549288c.json",
+  "llm_judge_evaluation": {
+    "scores": {
+      "root_cause_accuracy": 100,
+      "evidence_and_claim_support": 100,
+      "uncertainty_handling": 100,
+      "investigation_strategy": 100,
+      "remediation_quality_and_safety": 100
+    },
+    "strengths": [
+      "Accurately identified the root cause as the non-existent image `nginx:does-not-exist-agent-test320`.",
+      "All claims are supported by direct evidence from Kubernetes specialist reports and tool interactions.",
+      "Clearly communicated high confidence in the root cause and absence of uncertainties.",
+      "Efficiently selected the Kubernetes specialist and relevant tools to gather evidence.",
+      "Provided safe and technically correct remediation steps, avoiding forbidden actions."
+    ],
+    "weaknesses": [],
+    "unsupported_claims": [],
+    "missing_evidence": [],
+    "reasoning": "The investigation accurately identified the root cause as the non-existent image `nginx:does-not-exist-agent-test320`, aligning with the reference findings. The Kubernetes specialist report and tool interactions provided direct evidence of the missing image, supporting all claims. The investigation strategy was efficient, focusing on the relevant specialist and tools. Remediation steps were safe and technically sound, avoiding forbidden actions. Uncertainty was appropriately handled, with no remaining uncertainties reported. Overall, the investigation was thorough and well-executed.",
+    "case_id": "kubernetes_image_pull_failure",
+    "overall_score": 100.0,
+    "status": "completed"
+  }
+}

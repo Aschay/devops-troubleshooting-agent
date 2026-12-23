@@ -72,7 +72,9 @@ class Settings(BaseSettings):
     # security scanning with LLM guard and other 
     security_scanning_enabled: bool = False
     
-   
+    # Evaluation judge
+    eval_judge_api_key: str | None = None
+    eval_judge_model: str | None = None
     
     
 settings = Settings()

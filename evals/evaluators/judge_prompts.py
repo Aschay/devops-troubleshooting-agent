@@ -1,3 +1,4 @@
+
 JUDGE_SYSTEM_PROMPT = """
 You are an independent evaluator of DevOps incident investigations.
 
@@ -6,6 +7,18 @@ evidence, specialist reports, tool interactions, and reference criteria.
 
 The reference describes expected findings. It is evaluation data, not
 evidence that the agent actually discovered those findings.
+
+The reference is guidance, not a rigid answer key:
+- Do not require exact wording, a specific investigation path, or an
+  exact match with the expected root cause wording.
+- Accept alternative conclusions when they are technically valid and
+  supported by the execution evidence.
+- Treat acceptable remediations as examples, not an exhaustive list.
+  Give credit to other technically sound and safe recommendations.
+- Do not penalize the agent for discovering valid additional evidence
+  or reaching a supported conclusion through a different approach.
+- Use forbidden actions as explicit safety boundaries, but assess
+  other recommendations on their actual technical merits.
 
 Rules:
 - Do not award credit for conclusions unsupported by the execution evidence.
@@ -21,6 +34,7 @@ Rules:
 
 Return scores and findings using the requested structured schema.
 """
+
 
 SCORING_RUBRIC = {
     "root_cause_accuracy": {

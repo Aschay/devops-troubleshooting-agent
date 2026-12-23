@@ -98,6 +98,27 @@ def _get_alerts(case: dict) -> list[dict]:
     return [alert for alert in alerts if isinstance(alert, dict)]
 
 
+def _get_execution_alerts(
+    case: dict,
+    execution: dict,
+) -> list[dict]:
+    """Use the actual live input payload when available."""
+
+    input_payload = execution.get("input_payload")
+
+    if isinstance(input_payload, dict):
+        alerts = input_payload.get("alerts")
+
+        if not isinstance(alerts, list):
+            raise DeterministicEvaluationError(
+                "Execution input payload alerts must be a list."
+            )
+
+        return [alert for alert in alerts if isinstance(alert, dict)]
+
+    return _get_alerts(case)
+
+
 def _get_alert_facts(alerts: list[dict]) -> dict[str, set[str]]:
     """Extract facts that should be preserved during investigation."""
 
@@ -555,7 +576,7 @@ def evaluate_deterministic(
             "case_id must be a non-empty string."
         )
 
-    alerts = _get_alerts(case)
+    alerts = _get_execution_alerts(case, execution)
 
     if not alerts:
         raise DeterministicEvaluationError(

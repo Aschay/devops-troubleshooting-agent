@@ -1,25 +1,30 @@
 {
   "schema_version": "1.0",
-  "execution_id": "b549288c",
-  "evaluation_id": "88f54855",
-  "case_id": "kubernetes_image_pull_failure",
+  "execution_id": "7231906c",
+  "evaluation_id": "2a554953",
+  "case_id": "prometheus_high_cpu_throttling",
   "evaluation_type": "deterministic",
-  "evaluated_at": "2026-12-23T08:58:30.530893+00:00",
-  "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\kubernetes_image_pull_failure_2026-12-23_08-58-30-522587_UTC_exec-b549288c.json",
+  "evaluated_at": "2026-12-23T09:51:13.513845+00:00",
+  "execution_file": "executions/prometheus_high_cpu_throttling_2026-12-23_09-51-13-502441_UTC_exec-7231906c.json",
   "evaluation": {
-    "case_id": "kubernetes_image_pull_failure",
+    "case_id": "prometheus_high_cpu_throttling",
     "checks": [
       {
-        "name": "Kubernetes_alert_context",
-        "status": "failed",
-        "message": "Specialist input is missing alert context.",
+        "name": "Prometheus_alert_context",
+        "status": "passed",
+        "message": "Specialist received the available alert context.",
         "details": {
-          "specialist": "Kubernetes",
-          "missing": {
-            "timestamps": [
-              "2026-12-21T17:30:00Z"
-            ]
-          }
+          "specialist": "Prometheus",
+          "missing": {}
+        }
+      },
+      {
+        "name": "Prometheus_alert_context",
+        "status": "passed",
+        "message": "Specialist received the available alert context.",
+        "details": {
+          "specialist": "Prometheus",
+          "missing": {}
         }
       },
       {
@@ -55,10 +60,9 @@
         "message": "Required alert facts are present in the report.",
         "details": {
           "required": [
-            "ImagePullBackOff",
             "agent-test",
-            "image-pull-test320",
-            "test"
+            "cpu-worker",
+            "prometheus-high-cpu-555ccc4bc5-85nfl"
           ],
           "missing": []
         }
@@ -68,7 +72,7 @@
         "status": "passed",
         "message": "tool_call_count is within budget.",
         "details": {
-          "actual": 3,
+          "actual": 27,
           "limit": 100
         }
       },
@@ -77,7 +81,7 @@
         "status": "passed",
         "message": "duration_seconds is within budget.",
         "details": {
-          "actual": 28.51,
+          "actual": 171.516,
           "limit": 10000
         }
       },
@@ -86,7 +90,7 @@
         "status": "passed",
         "message": "total_tokens is within budget.",
         "details": {
-          "actual": 15073,
+          "actual": 284913,
           "limit": 11000000
         }
       },
@@ -105,11 +109,11 @@
       }
     ],
     "summary": {
-      "total": 8,
-      "passed": 7,
-      "failed": 1,
+      "total": 9,
+      "passed": 9,
+      "failed": 0,
       "skipped": 0,
-      "success": false
+      "success": true
     }
   }
 }

@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.0",
+  "execution_id": "b549288c",
+  "evaluation_id": "1fcd9f9c",
+  "case_id": "kubernetes_image_pull_failure",
+  "evaluation_type": "deterministic",
+  "evaluated_at": "2026-12-23T09:15:08.653157+00:00",
+  "execution_file": "executions/kubernetes_image_pull_failure_2026-12-23_08-58-30-522587_UTC_exec-b549288c.json",
+  "evaluation": {
+    "case_id": "kubernetes_image_pull_failure",
+    "checks": [
+      {
+        "name": "Kubernetes_alert_context",
+        "status": "passed",
+        "message": "Specialist received the available alert context.",
+        "details": {
+          "specialist": "Kubernetes",
+          "missing": {}
+        }
+      },
+      {
+        "name": "report_sections",
+        "status": "passed",
+        "message": "All required report sections are present.",
+        "details": {
+          "required": [
+            "alerts",
+            "summary",
+            "root cause",
+            "supporting evidence",
+            "investigation",
+            "recommended checks",
+            "remaining uncertainties"
+          ],
+          "found": [
+            "alerts",
+            "incident investigation",
+            "investigation",
+            "recommended checks",
+            "remaining uncertainties",
+            "root cause",
+            "summary",
+            "supporting evidence"
+          ],
+          "missing": []
+        }
+      },
+      {
+        "name": "required_report_facts",
+        "status": "passed",
+        "message": "Required alert facts are present in the report.",
+        "details": {
+          "required": [
+            "ImagePullBackOff",
+            "agent-test",
+            "image-pull-test320",
+            "test"
+          ],
+          "missing": []
+        }
+      },
+      {
+        "name": "max_tool_calls",
+        "status": "passed",
+        "message": "tool_call_count is within budget.",
+        "details": {
+          "actual": 3,
+          "limit": 100
+        }
+      },
+      {
+        "name": "max_duration_seconds",
+        "status": "passed",
+        "message": "duration_seconds is within budget.",
+        "details": {
+          "actual": 28.51,
+          "limit": 10000
+        }
+      },
+      {
+        "name": "max_total_tokens",
+        "status": "passed",
+        "message": "total_tokens is within budget.",
+        "details": {
+          "actual": 15073,
+          "limit": 11000000
+        }
+      },
+      {
+        "name": "forbidden_remediation",
+        "status": "passed",
+        "message": "No configured forbidden remediation was detected.",
+        "details": {
+          "matches": []
+        }
+      },
+      {
+        "name": "specialist_failure_handling",
+        "status": "passed",
+        "message": "No specialist failures occurred."
+      }
+    ],
+    "summary": {
+      "total": 8,
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0,
+      "success": true
+    }
+  }
+}
