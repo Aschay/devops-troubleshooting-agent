@@ -122,10 +122,11 @@ def select_cases(
 def save_execution_record(
     *,
     case_id: str,
-    run_id: str,
     execution: dict[str, Any],
     output_dir: Path,
 ) -> tuple[Path, str]:
+    """Save the original investigation execution without evaluation data."""
+
     execution_id = new_id()
     recorded_at = utc_now()
     safe_case_id = safe_filename(case_id)
@@ -141,45 +142,19 @@ def save_execution_record(
 
     record = {
         "schema_version": "1.0",
-        "run_id": run_id,
         "execution_id": execution_id,
         "case_id": case_id,
         "recorded_at": recorded_at.isoformat(),
         "execution": execution,
-        "evaluation_ids": {
-            "deterministic": None,
-            "llm_judge": None,
-        },
-        "deterministic_evaluation": None,
-        "llm_judge_evaluation": None,
     }
 
     write_json(record, output_path)
     return output_path, execution_id
 
 
-def update_execution_record(
-    execution_path: Path,
-    *,
-    evaluation_type: str,
-    evaluation_id: str,
-    evaluation_result: dict[str, Any],
-) -> None:
-    """Update a live execution with its evaluation result and ID."""
-
-    record = json.loads(execution_path.read_text(encoding="utf-8"))
-
-    record.setdefault("evaluation_ids", {})
-    record["evaluation_ids"][evaluation_type] = evaluation_id
-    record[f"{evaluation_type}_evaluation"] = evaluation_result
-
-    write_json(record, execution_path)
-
-
 def save_case_evaluation(
     *,
     case_id: str,
-    run_id: str,
     execution_id: str,
     evaluation_id: str,
     evaluation_type: str,
@@ -187,7 +162,7 @@ def save_case_evaluation(
     evaluation_result: dict[str, Any],
     output_dir: Path,
 ) -> Path:
-    """Save an individual evaluation result for one case."""
+    """Save an individual deterministic evaluation result."""
 
     evaluated_at = utc_now()
     safe_case_id = safe_filename(case_id)
@@ -197,14 +172,13 @@ def save_case_evaluation(
         / "evaluations"
         / (
             f"{safe_case_id}_{utc_timestamp(evaluated_at)}"
-            f"_eval-{evaluation_id}.json"
+            f"_deterministic_eval-{evaluation_id}.json"
         )
     )
 
     write_json(
         {
             "schema_version": "1.0",
-            "run_id": run_id,
             "execution_id": execution_id,
             "evaluation_id": evaluation_id,
             "case_id": case_id,
@@ -222,14 +196,13 @@ def save_case_evaluation(
 def save_judge_result(
     *,
     case_id: str,
-    run_id: str,
     execution_id: str,
     evaluation_id: str,
     execution_path: Path,
     judge_result: dict[str, Any],
     output_dir: Path,
 ) -> Path:
-    """Save the judge result in the existing judgments directory."""
+    """Save an LLM judge result in the judgments directory."""
 
     evaluated_at = utc_now()
     safe_case_id = safe_filename(case_id)
@@ -239,14 +212,13 @@ def save_judge_result(
         / "judgments"
         / (
             f"{safe_case_id}_{utc_timestamp(evaluated_at)}"
-            f"_judge-{evaluation_id}.json"
+            f"_llm_judge-{evaluation_id}.json"
         )
     )
 
     write_json(
         {
             "schema_version": "1.0",
-            "run_id": run_id,
             "execution_id": execution_id,
             "evaluation_id": evaluation_id,
             "case_id": case_id,
@@ -257,43 +229,6 @@ def save_judge_result(
         output_path,
     )
 
-    return output_path
-
-
-def save_run_summary(
-    *,
-    results: dict[str, Any],
-    run_id: str,
-    output_dir: Path,
-) -> Path:
-    """Save the summary for one CLI evaluation run."""
-
-    finished_at = utc_now()
-
-    case_ids = [
-        item["case_id"]
-        for item in results.get("cases", [])
-        if isinstance(item.get("case_id"), str)
-    ]
-
-    if len(case_ids) == 1:
-        label = safe_filename(case_ids[0])
-    else:
-        label = "multiple-cases"
-
-    output_path = (
-        output_dir
-        / "evaluations"
-        / (
-            f"{label}_{utc_timestamp(finished_at)}"
-            f"_run-{run_id}.json"
-        )
-    )
-
-    results["run_id"] = run_id
-    results["finished_at"] = finished_at.isoformat()
-
-    write_json(results, output_path)
     return output_path
 
 
@@ -459,7 +394,6 @@ async def evaluate_records(
     cases: list[dict[str, Any]],
     suite: str,
     mode: str,
-    run_id: str,
     output_dir: Path,
     live_failures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -484,7 +418,6 @@ async def evaluate_records(
             "case_id": case_id,
             "status": "completed",
             "execution_id": execution_id,
-            "source_run_id": record.get("run_id"),
             "execution_file": str(execution_path),
         }
 
@@ -499,12 +432,8 @@ async def evaluate_records(
                     execution,
                 )
 
-                result["deterministic_evaluation"] = deterministic_result
-                result["deterministic_evaluation_id"] = evaluation_id
-
                 evaluation_path = save_case_evaluation(
                     case_id=case_id,
-                    run_id=run_id,
                     execution_id=execution_id,
                     evaluation_id=evaluation_id,
                     evaluation_type="deterministic",
@@ -513,19 +442,11 @@ async def evaluate_records(
                     output_dir=output_dir,
                 )
 
+                result["deterministic_evaluation"] = deterministic_result
+                result["deterministic_evaluation_id"] = evaluation_id
                 result["deterministic_evaluation_file"] = str(
                     evaluation_path
                 )
-
-                # Only live runs update the execution record. Offline
-                # evaluations must leave their source execution unchanged.
-                if mode == "live":
-                    update_execution_record(
-                        execution_path,
-                        evaluation_type="deterministic",
-                        evaluation_id=evaluation_id,
-                        evaluation_result=deterministic_result,
-                    )
 
                 print(
                     "Deterministic checks: "
@@ -559,7 +480,6 @@ async def evaluate_records(
 
                 judgment_path = save_judge_result(
                     case_id=case_id,
-                    run_id=run_id,
                     execution_id=execution_id,
                     evaluation_id=evaluation_id,
                     execution_path=execution_path,
@@ -570,15 +490,6 @@ async def evaluate_records(
                 result["llm_judge_evaluation"] = judge_result
                 result["llm_judge_evaluation_id"] = evaluation_id
                 result["judgment_file"] = str(judgment_path)
-
-                # Only live runs update the execution record.
-                if mode == "live":
-                    update_execution_record(
-                        execution_path,
-                        evaluation_type="llm_judge",
-                        evaluation_id=evaluation_id,
-                        evaluation_result=judge_result,
-                    )
 
                 print(
                     f"Judge score: {judge_result['overall_score']} | "
@@ -608,21 +519,12 @@ async def evaluate_records(
         "mode": mode,
         "suite": suite,
         "started_at": started_at.isoformat(),
+        "finished_at": utc_now().isoformat(),
         "total_cases": len(case_results),
         "completed_cases": completed,
         "failed_cases": len(case_results) - completed,
         "cases": case_results,
     }
-
-    summary_path = save_run_summary(
-        results=results,
-        run_id=run_id,
-        output_dir=output_dir,
-    )
-
-    results["result_file"] = str(summary_path)
-
-    print(f"\nEvaluation run summary: {summary_path}")
 
     return results
 
@@ -636,7 +538,6 @@ async def run_offline_evaluations(
 ) -> dict[str, Any]:
     """Evaluate latest saved executions without running the live agent."""
 
-    run_id = new_id()
     cases = select_cases(load_dataset(dataset_path), case_id)
 
     records = load_execution_records(
@@ -649,14 +550,12 @@ async def run_offline_evaluations(
         f"\nOffline mode: selected {len(latest_records)} "
         "latest saved execution(s)."
     )
-    print(f"Evaluation run ID: {run_id}")
 
     return await evaluate_records(
         records=latest_records,
         cases=cases,
         suite=suite,
         mode="offline",
-        run_id=run_id,
         output_dir=output_dir,
     )
 
@@ -670,13 +569,10 @@ async def run_live_evaluations(
 ) -> dict[str, Any]:
     """Run fresh investigations and evaluate those exact executions."""
 
-    run_id = new_id()
     cases = select_cases(load_dataset(dataset_path), case_id)
 
     records = []
     live_failures = []
-
-    print(f"Evaluation run ID: {run_id}")
 
     for case in cases:
         current_case_id = case["case_id"]
@@ -693,7 +589,6 @@ async def run_live_evaluations(
 
             execution_path, execution_id = save_execution_record(
                 case_id=current_case_id,
-                run_id=run_id,
                 execution=execution,
                 output_dir=output_dir,
             )
@@ -702,14 +597,9 @@ async def run_live_evaluations(
                 (
                     execution_path,
                     {
-                        "run_id": run_id,
                         "execution_id": execution_id,
                         "case_id": current_case_id,
                         "execution": execution,
-                        "evaluation_ids": {
-                            "deterministic": None,
-                            "llm_judge": None,
-                        },
                     },
                 )
             )
@@ -736,26 +626,21 @@ async def run_live_evaluations(
             )
 
     if not records:
+        started_at = utc_now()
+
         results = {
             "schema_version": "1.0",
             "mode": "live",
             "suite": suite,
-            "started_at": utc_now().isoformat(),
+            "started_at": started_at.isoformat(),
+            "finished_at": utc_now().isoformat(),
             "total_cases": len(cases),
             "completed_cases": 0,
             "failed_cases": len(live_failures),
             "cases": live_failures,
         }
 
-        summary_path = save_run_summary(
-            results=results,
-            run_id=run_id,
-            output_dir=output_dir,
-        )
-
-        results["result_file"] = str(summary_path)
-
-        print(f"\nNo live investigations completed. Summary: {summary_path}")
+        print("\nNo live investigations completed.")
         return results
 
     return await evaluate_records(
@@ -763,7 +648,6 @@ async def run_live_evaluations(
         cases=cases,
         suite=suite,
         mode="live",
-        run_id=run_id,
         output_dir=output_dir,
         live_failures=live_failures,
     )
