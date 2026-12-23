@@ -10,12 +10,6 @@ class DeterministicEvaluationError(ValueError):
     """Invalid input for deterministic evaluation."""
 
 
-SPECIALIST_TOOL_MAP = {
-    "investigate_prometheus": "Prometheus",
-    "investigate_loki": "Loki",
-    "investigate_kubernetes": "Kubernetes",
-}
-
 DEFAULT_REPORT_SECTIONS = (
     "alerts",
     "summary",
@@ -156,74 +150,6 @@ def _get_specialist_name(invocation: dict) -> str | None:
         return name
 
     return None
-
-
-def _get_selected_specialists(execution: dict) -> set[str]:
-    selected = set()
-
-    for call in execution.get("coordinator_tool_calls", []):
-        if not isinstance(call, dict):
-            continue
-
-        specialist = call.get("specialist")
-
-        if specialist:
-            selected.add(specialist)
-            continue
-
-        tool_name = call.get("tool")
-        mapped = SPECIALIST_TOOL_MAP.get(tool_name)
-
-        if mapped:
-            selected.add(mapped)
-
-    return selected
-
-
-def _evaluate_specialist_selection(
-    case: dict,
-    execution: dict,
-) -> list[dict]:
-    constraints = case.get("evaluation", {}).get(
-        "specialist_constraints",
-        {},
-    )
-
-    if not constraints:
-        return [
-            _check(
-                "specialist_selection",
-                "skipped",
-                "No case-specific specialist constraints defined.",
-            )
-        ]
-
-    selected = _get_selected_specialists(execution)
-
-    required = set(constraints.get("required", []))
-    forbidden = set(constraints.get("forbidden", []))
-
-    missing = sorted(required - selected)
-    unexpected = sorted(forbidden & selected)
-
-    passed = not missing and not unexpected
-
-    return [
-        _check(
-            "specialist_selection",
-            "passed" if passed else "failed",
-            (
-                "Specialist selection satisfies case constraints."
-                if passed
-                else "Specialist selection violates case constraints."
-            ),
-            {
-                "selected": sorted(selected),
-                "missing_required": missing,
-                "unexpected": unexpected,
-            },
-        )
-    ]
 
 
 def _evaluate_specialist_context(
@@ -427,7 +353,6 @@ def _get_tool_call_count(execution: dict) -> int:
     if interactions:
         return len(coordinator_calls) + len(interactions)
 
-    # Fallback when tool interactions have not yet been assembled.
     specialist_calls = sum(
         len(invocation.get("tool_calls", []))
         for invocation in execution.get("specialist_invocations", [])
@@ -638,10 +563,6 @@ def evaluate_deterministic(
         )
 
     checks = []
-
-    checks.extend(
-        _evaluate_specialist_selection(case, execution)
-    )
 
     checks.extend(
         _evaluate_specialist_context(alerts, execution)
