@@ -1,4 +1,3 @@
-
 """Live DevOps Assistant evaluation target.
 
 Runs real Alertmanager incidents through the existing coordinator and
@@ -10,9 +9,10 @@ from __future__ import annotations
 import copy
 import json
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import patch
 
 import devops_agent.agent.coordinator_agent as coordinator_module
@@ -60,8 +60,7 @@ def _message_content(message: Any) -> str:
         parts = [
             block["text"]
             for block in content
-            if isinstance(block, dict)
-            and isinstance(block.get("text"), str)
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
         ]
         return "\n".join(parts)
 
@@ -103,9 +102,7 @@ class TokenUsageCapture:
                 value = metadata.get(source_name)
 
                 if isinstance(value, int) and value >= 0:
-                    self.usage[target] = (
-                        self.usage.get(target, 0) + value
-                    )
+                    self.usage[target] = self.usage.get(target, 0) + value
                     break
 
 
@@ -123,9 +120,7 @@ class SpecialistToolCapture:
         agent_input: Any,
     ) -> dict[str, Any]:
         messages = (
-            agent_input.get("messages", [])
-            if isinstance(agent_input, dict)
-            else []
+            agent_input.get("messages", []) if isinstance(agent_input, dict) else []
         )
 
         input_parts = [
@@ -345,14 +340,12 @@ def _build_alert_context(
             continue
 
         try:
-            parsed = datetime.fromisoformat(
-                starts_at.replace("Z", "+00:00")
-            )
+            parsed = datetime.fromisoformat(starts_at)
 
             if parsed.tzinfo is None:
                 continue
 
-            normalized = parsed.astimezone(timezone.utc).isoformat()
+            normalized = parsed.astimezone(UTC).isoformat()
 
         except ValueError:
             continue
@@ -363,9 +356,7 @@ def _build_alert_context(
         alert_context[fingerprint] = {
             "starts_at": normalized,
             "labels": labels if isinstance(labels, dict) else {},
-            "annotations": (
-                annotations if isinstance(annotations, dict) else {}
-            ),
+            "annotations": (annotations if isinstance(annotations, dict) else {}),
         }
 
     return alert_context
@@ -430,16 +421,12 @@ def _extract_final_report(response: dict[str, Any]) -> str:
     messages = response.get("messages", [])
 
     if not messages:
-        raise LiveAgentError(
-            "Coordinator returned no messages."
-        )
+        raise LiveAgentError("Coordinator returned no messages.")
 
     report = _message_content(messages[-1])
 
     if not report.strip():
-        raise LiveAgentError(
-            "Coordinator returned an empty final report."
-        )
+        raise LiveAgentError("Coordinator returned an empty final report.")
 
     return report
 
@@ -495,9 +482,7 @@ async def run_devops_agent(
     alerts = _require_list(payload.get("alerts"), "alerts")
 
     if not alerts:
-        raise LiveAgentError(
-            "Alertmanager payload contains no alerts."
-        )
+        raise LiveAgentError("Alertmanager payload contains no alerts.")
 
     for index, alert in enumerate(alerts):
         _require_dict(alert, f"alerts[{index}]")
@@ -527,8 +512,7 @@ async def run_devops_agent(
 
     except Exception as exc:
         raise LiveAgentError(
-            f"Live DevOps Assistant execution failed: "
-            f"{type(exc).__name__}: {exc}"
+            f"Live DevOps Assistant execution failed: {type(exc).__name__}: {exc}"
         ) from exc
 
     response = _require_dict(response, "coordinator response")
@@ -571,9 +555,7 @@ def _build_execution_record(
     report = raw_result.get("coordinator_report")
 
     if not isinstance(report, str) or not report.strip():
-        raise LiveAgentError(
-            "Live agent did not return a coordinator_report."
-        )
+        raise LiveAgentError("Live agent did not return a coordinator_report.")
 
     list_fields = (
         "specialist_invocations",
@@ -617,16 +599,12 @@ async def run_live_case(
 
     case_id = case.get("case_id")
     if not isinstance(case_id, str) or not case_id.strip():
-        raise LiveAgentError(
-            "case_id must be a non-empty string."
-        )
+        raise LiveAgentError("case_id must be a non-empty string.")
 
     input_data = _require_dict(case.get("input"), "input")
 
     if input_data.get("type") != "alertmanager_webhook":
-        raise LiveAgentError(
-            f"Unsupported input type: {input_data.get('type')!r}"
-        )
+        raise LiveAgentError(f"Unsupported input type: {input_data.get('type')!r}")
 
     # Work on a copy so the original dataset case is never modified.
     payload = copy.deepcopy(
@@ -639,15 +617,13 @@ async def run_live_case(
     alerts = _require_list(payload.get("alerts"), "alerts")
 
     if not alerts:
-        raise LiveAgentError(
-            "Alertmanager payload contains no alerts."
-        )
+        raise LiveAgentError("Alertmanager payload contains no alerts.")
 
     for index, alert in enumerate(alerts):
         _require_dict(alert, f"alerts[{index}]")
 
     # Give every alert in this webhook the same fresh UTC start time.
-    execution_time = datetime.now(timezone.utc).isoformat()
+    execution_time = datetime.now(UTC).isoformat()
 
     for alert in alerts:
         alert["startsAt"] = execution_time
@@ -658,8 +634,7 @@ async def run_live_case(
         raw_result = await agent_runner(payload)
     except Exception as exc:
         raise LiveAgentError(
-            f"Case {case_id} execution failed: "
-            f"{type(exc).__name__}: {exc}"
+            f"Case {case_id} execution failed: {type(exc).__name__}: {exc}"
         ) from exc
 
     duration = time.perf_counter() - started_at

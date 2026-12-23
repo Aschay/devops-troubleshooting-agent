@@ -1,7 +1,6 @@
-
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from devops_agent.agent.subagents.prometheus_agent import (
@@ -11,10 +10,7 @@ from devops_agent.agent.subagents.prometheus_agent import (
 
 def load_payload():
     cases_file = (
-        Path(__file__).resolve().parents[1]
-        / "tests"
-        / "evaluation"
-        / "cases.jsonl"
+        Path(__file__).resolve().parents[1] / "tests" / "evaluation" / "cases.jsonl"
     )
 
     content = cases_file.read_text(encoding="utf-8")
@@ -38,29 +34,23 @@ def load_payload():
         if case["case_id"] == "prometheus_high_cpu_throttling":
             return case["payload"]
 
-    raise ValueError(
-        "Evaluation case 'prometheus_high_cpu_throttling' not found."
-    )
+    raise ValueError("Evaluation case 'prometheus_high_cpu_throttling' not found.")
 
 
 async def main():
     agent = await create_prometheus_agent()
     payload = load_payload()
 
-    payload["alerts"][0]["startsAt"] = (
-        datetime.now(timezone.utc).isoformat()
-    )
+    payload["alerts"][0]["startsAt"] = datetime.now(UTC).isoformat()
 
     specialist_incident = (
         "Investigate this Alertmanager notification:\n\n"
         f"{json.dumps(payload, indent=2)}"
     )
 
-    response = await agent.ainvoke({
-        "messages": [
-            {"role": "user", "content": specialist_incident}
-        ]
-    })
+    response = await agent.ainvoke(
+        {"messages": [{"role": "user", "content": specialist_incident}]}
+    )
 
     messages = response["messages"]
 
@@ -75,11 +65,13 @@ async def main():
 
         if tool_calls:
             print("Tool calls:")
-            print(json.dumps(
-                tool_calls,
-                indent=2,
-                default=str,
-            ))
+            print(
+                json.dumps(
+                    tool_calls,
+                    indent=2,
+                    default=str,
+                )
+            )
 
         tool_call_id = getattr(message, "tool_call_id", None)
         if tool_call_id:

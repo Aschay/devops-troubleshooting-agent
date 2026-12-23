@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -56,12 +55,8 @@ class SecretsRedactionMiddleware(AgentMiddleware):
             )
             return result.model_copy(
                 update={
-                    "content": (
-                        "[Tool result withheld: security scanning failed.]"
-                    )
+                    "content": ("[Tool result withheld: security scanning failed.]")
                 }
             )
 
-        return result.model_copy(
-            update={"content": sanitized_content}
-        )
+        return result.model_copy(update={"content": sanitized_content})

@@ -1,7 +1,7 @@
+import importlib
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from contextlib import asynccontextmanager
-import importlib
 
 import pytest
 from sqlalchemy import select
@@ -21,11 +21,13 @@ async def test_failed_startup_recovery_leaves_investigation_running(
     fingerprint = "startup-recovery-001"
     thread_id = "startup-recovery-thread-001"
 
-    alerts = [{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-16T10:00:00Z",
-    }]
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-16T10:00:00Z",
+        }
+    ]
 
     result = await service.process_alert_events(alerts)
     incident_id = result[fingerprint]
@@ -49,9 +51,7 @@ async def test_failed_startup_recovery_leaves_investigation_running(
     )
 
     coordinator = SimpleNamespace(
-        ainvoke=AsyncMock(
-            side_effect=RuntimeError("Simulated coordinator failure")
-        ),
+        ainvoke=AsyncMock(side_effect=RuntimeError("Simulated coordinator failure")),
     )
 
     recovered_count = await recover_running_investigations(
@@ -64,9 +64,7 @@ async def test_failed_startup_recovery_leaves_investigation_running(
     coordinator.ainvoke.assert_awaited_once()
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
     await db_session.refresh(investigation)
@@ -93,11 +91,13 @@ async def test_completed_checkpoint_is_finalized_without_rerunning_coordinator(
     fingerprint = "startup-recovery-completed-001"
     thread_id = "startup-recovery-completed-thread-001"
 
-    alerts = [{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-18T08:00:00Z",
-    }]
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-18T08:00:00Z",
+        }
+    ]
 
     result = await service.process_alert_events(alerts)
     incident_id = result[fingerprint]
@@ -143,9 +143,7 @@ async def test_completed_checkpoint_is_finalized_without_rerunning_coordinator(
     coordinator.ainvoke.assert_not_awaited()
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
 
@@ -159,9 +157,7 @@ async def test_completed_checkpoint_is_finalized_without_rerunning_coordinator(
     assert incident.investigation_status == "completed"
 
     notification_result = await db_session.execute(
-        select(Notification).where(
-            Notification.investigation_id == investigation.id
-        )
+        select(Notification).where(Notification.investigation_id == investigation.id)
     )
     notifications = notification_result.scalars().all()
 
@@ -179,11 +175,13 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
     fingerprint = "startup-recovery-unfinished-001"
     thread_id = "startup-recovery-unfinished-thread-001"
 
-    alerts = [{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-18T08:00:00Z",
-    }]
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-18T08:00:00Z",
+        }
+    ]
 
     result = await service.process_alert_events(alerts)
     incident_id = result[fingerprint]
@@ -199,8 +197,7 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
         "messages": [
             SimpleNamespace(
                 content=(
-                    "# Incident Investigation\n\n"
-                    "Investigation resumed and completed."
+                    "# Incident Investigation\n\nInvestigation resumed and completed."
                 )
             )
         ]
@@ -221,9 +218,7 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
     )
 
     coordinator = SimpleNamespace(
-        aget_state=AsyncMock(
-            side_effect=[unfinished_snapshot, completed_snapshot]
-        ),
+        aget_state=AsyncMock(side_effect=[unfinished_snapshot, completed_snapshot]),
         aupdate_state=AsyncMock(),
         ainvoke=AsyncMock(),
     )
@@ -237,21 +232,16 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
 
     checkpointer.aget_tuple.assert_awaited_once()
     assert coordinator.aget_state.await_count == 2
-    #coordinator.aupdate_state.assert_awaited_once()
+    # coordinator.aupdate_state.assert_awaited_once()
     coordinator.aupdate_state.assert_not_awaited()
     coordinator.ainvoke.assert_awaited_once()
 
     invoke_args = coordinator.ainvoke.await_args
     assert invoke_args.args[0] is None
-    assert (
-        invoke_args.kwargs["config"]["configurable"]["thread_id"]
-        == thread_id
-    )
+    assert invoke_args.kwargs["config"]["configurable"]["thread_id"] == thread_id
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
     await db_session.refresh(investigation)
@@ -266,9 +256,7 @@ async def test_unfinished_checkpoint_resumes_and_finalizes_investigation(
     assert incident.investigation_status == "completed"
 
     notification_result = await db_session.execute(
-        select(Notification).where(
-            Notification.investigation_id == investigation.id
-        )
+        select(Notification).where(Notification.investigation_id == investigation.id)
     )
     notifications = notification_result.scalars().all()
 
@@ -286,11 +274,13 @@ async def test_missing_recovery_payload_marks_investigation_failed(
     fingerprint = "startup-recovery-invalid-payload-001"
     thread_id = "startup-recovery-invalid-payload-thread-001"
 
-    alerts = [{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-18T08:00:00Z",
-    }]
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-18T08:00:00Z",
+        }
+    ]
 
     result = await service.process_alert_events(alerts)
     incident_id = result[fingerprint]
@@ -321,9 +311,7 @@ async def test_missing_recovery_payload_marks_investigation_failed(
     coordinator.ainvoke.assert_not_awaited()
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
     await db_session.refresh(investigation)
@@ -338,9 +326,7 @@ async def test_missing_recovery_payload_marks_investigation_failed(
     assert incident.investigation_status == "failed"
 
     notification_result = await db_session.execute(
-        select(Notification).where(
-            Notification.investigation_id == investigation.id
-        )
+        select(Notification).where(Notification.investigation_id == investigation.id)
     )
     assert notification_result.scalars().all() == []
 
@@ -354,11 +340,13 @@ async def test_recovery_attempt_limit_marks_investigation_and_incident_failed(
     fingerprint = "startup-recovery-limit-001"
     thread_id = "startup-recovery-limit-thread-001"
 
-    alerts = [{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-18T08:00:00Z",
-    }]
+    alerts = [
+        {
+            "fingerprint": fingerprint,
+            "status": "firing",
+            "startsAt": "2026-12-18T08:00:00Z",
+        }
+    ]
 
     result = await service.process_alert_events(alerts)
     incident_id = result[fingerprint]
@@ -375,9 +363,7 @@ async def test_recovery_attempt_limit_marks_investigation_and_incident_failed(
     )
 
     coordinator = SimpleNamespace(
-        ainvoke=AsyncMock(
-            side_effect=RuntimeError("Simulated coordinator failure")
-        ),
+        ainvoke=AsyncMock(side_effect=RuntimeError("Simulated coordinator failure")),
     )
 
     # First and second recovery attempts fail.
@@ -390,9 +376,7 @@ async def test_recovery_attempt_limit_marks_investigation_and_incident_failed(
         assert recovered_count == 0
 
         investigation_result = await db_session.execute(
-            select(Investigation).where(
-                Investigation.thread_id == thread_id
-            )
+            select(Investigation).where(Investigation.thread_id == thread_id)
         )
         investigation = investigation_result.scalar_one()
         await db_session.refresh(investigation)
@@ -410,9 +394,7 @@ async def test_recovery_attempt_limit_marks_investigation_and_incident_failed(
     assert coordinator.ainvoke.await_count == 2
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
     await db_session.refresh(investigation)
@@ -500,12 +482,8 @@ async def test_application_lifespan_starts_and_stops_services(monkeypatch):
         assert "telegram_start" in events
         assert "recovery" in events
 
-    assert events.index("checkpointer_open") < events.index(
-        "coordinator_create"
-    )
-    assert events.index("coordinator_create") < events.index(
-        "telegram_start"
-    )
+    assert events.index("checkpointer_open") < events.index("coordinator_create")
+    assert events.index("coordinator_create") < events.index("telegram_start")
     assert events.index("telegram_start") < events.index("recovery")
 
     assert "dispatcher_run" in events
@@ -513,12 +491,8 @@ async def test_application_lifespan_starts_and_stops_services(monkeypatch):
     assert "telegram_stop" in events
     assert "checkpointer_close" in events
 
-    assert events.index("dispatcher_stop") < events.index(
-        "telegram_stop"
-    )
-    assert events.index("telegram_stop") < events.index(
-        "checkpointer_close"
-    )
+    assert events.index("dispatcher_stop") < events.index("telegram_stop")
+    assert events.index("telegram_stop") < events.index("checkpointer_close")
 
 
 @pytest.mark.asyncio
@@ -561,24 +535,14 @@ async def test_application_lifespan_cleans_up_when_startup_recovery_fails(
 
     app = main_module.app
 
-    monkeypatch.setattr(
-        main_module, "create_checkpointer", fake_checkpointer
-    )
+    monkeypatch.setattr(main_module, "create_checkpointer", fake_checkpointer)
     monkeypatch.setattr(
         main_module, "create_coordinator_agent", fake_create_coordinator
     )
-    monkeypatch.setattr(
-        main_module, "start_telegram_bot", fake_start_telegram
-    )
-    monkeypatch.setattr(
-        main_module, "stop_telegram_bot", fake_stop_telegram
-    )
-    monkeypatch.setattr(
-        main_module, "recover_running_investigations", fake_recovery
-    )
-    monkeypatch.setattr(
-        main_module, "NotificationDispatcher", FakeDispatcher
-    )
+    monkeypatch.setattr(main_module, "start_telegram_bot", fake_start_telegram)
+    monkeypatch.setattr(main_module, "stop_telegram_bot", fake_stop_telegram)
+    monkeypatch.setattr(main_module, "recover_running_investigations", fake_recovery)
+    monkeypatch.setattr(main_module, "NotificationDispatcher", FakeDispatcher)
 
     with pytest.raises(
         RuntimeError,

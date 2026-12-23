@@ -1,5 +1,7 @@
 from langchain_cohere import ChatCohere
+
 from devops_agent.core.config import settings
+
 
 def create_judge_model() -> ChatCohere | None:
     """Create the independently configured evaluation judge."""

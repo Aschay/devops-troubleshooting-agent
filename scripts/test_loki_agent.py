@@ -1,7 +1,6 @@
-
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from devops_agent.agent.subagents.loki_agent import (
@@ -11,10 +10,7 @@ from devops_agent.agent.subagents.loki_agent import (
 
 def load_payload():
     cases_file = (
-        Path(__file__).resolve().parents[1]
-        / "tests"
-        / "evaluation"
-        / "cases.jsonl"
+        Path(__file__).resolve().parents[1] / "tests" / "evaluation" / "cases.jsonl"
     )
 
     content = cases_file.read_text(encoding="utf-8")
@@ -38,29 +34,23 @@ def load_payload():
         if case["case_id"] == "loki_postgres_auth_failure":
             return case["payload"]
 
-    raise ValueError(
-        "Evaluation case 'loki_postgres_auth_failure' not found."
-    )
+    raise ValueError("Evaluation case 'loki_postgres_auth_failure' not found.")
 
 
 async def main():
     agent = await create_loki_agent()
     payload = load_payload()
 
-    payload["alerts"][0]["startsAt"] = (
-        datetime.now(timezone.utc).isoformat()
-    )
+    payload["alerts"][0]["startsAt"] = datetime.now(UTC).isoformat()
 
     specialist_incident = (
         "Investigate this Alertmanager notification:\n\n"
         f"{json.dumps(payload, indent=2)}"
     )
 
-    response = await agent.ainvoke({
-        "messages": [
-            {"role": "user", "content": specialist_incident}
-        ]
-    })
+    response = await agent.ainvoke(
+        {"messages": [{"role": "user", "content": specialist_incident}]}
+    )
 
     messages = response["messages"]
 
@@ -69,16 +59,20 @@ async def main():
 
     for message in messages:
         for tool_call in getattr(message, "tool_calls", []) or []:
-            tool_calls.append({
-                "tool": tool_call.get("name"),
-                "args": tool_call.get("args"),
-            })
+            tool_calls.append(
+                {
+                    "tool": tool_call.get("name"),
+                    "args": tool_call.get("args"),
+                }
+            )
 
         if getattr(message, "type", None) == "tool":
-            tool_results.append({
-                "tool": getattr(message, "name", None),
-                "content": message.content,
-            })
+            tool_results.append(
+                {
+                    "tool": getattr(message, "name", None),
+                    "content": message.content,
+                }
+            )
 
     print("\n=== Loki Tool Calls ===")
     print(json.dumps(tool_calls, indent=2, default=str))

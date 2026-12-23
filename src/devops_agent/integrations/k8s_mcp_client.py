@@ -1,10 +1,8 @@
-
 from fastmcp import Client
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
 
 from devops_agent.core.config import settings
-
 
 KUBERNETES_TOOL_NAMES = {
     "api_resources_list",
@@ -28,11 +26,7 @@ async def get_kubernetes_tools() -> list[BaseTool]:
     async with adapter:
         tools = await adapter.list_tools()
 
-    selected = [
-        tool
-        for tool in tools
-        if tool.name in KUBERNETES_TOOL_NAMES
-    ]
+    selected = [tool for tool in tools if tool.name in KUBERNETES_TOOL_NAMES]
     if not selected:
         raise RuntimeError("Kubernetes MCP returned none of the expected tools")
     return selected

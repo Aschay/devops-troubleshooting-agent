@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 
@@ -39,12 +38,14 @@ async def main():
 
     print("\n=== Testing list_prometheus_metric_names ===")
     try:
-        result = await tool.ainvoke({
-            "datasourceUid": settings.prometheus_datasource_uid,
-        })
+        result = await tool.ainvoke(
+            {
+                "datasourceUid": settings.prometheus_datasource_uid,
+            }
+        )
         print("RESULT:")
         print(result)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"FAILED: {type(exc).__name__}: {exc}")
 
 

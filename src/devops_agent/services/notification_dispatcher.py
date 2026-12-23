@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 from datetime import timedelta
@@ -11,7 +10,6 @@ from devops_agent.database.repositories.notification_repository import (
     NotificationRepository,
 )
 from devops_agent.integrations.telegram_bot import send_alert_report
-
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +48,7 @@ class NotificationDispatcher:
                 raise
 
             except Exception:
-                logger.exception(
-                    "Notification dispatcher iteration failed."
-                )
+                logger.exception("Notification dispatcher iteration failed.")
                 await self._sleep(POLL_INTERVAL)
 
         logger.info("Notification dispatcher stopped.")
@@ -76,32 +72,27 @@ class NotificationDispatcher:
         The claim transaction commits before any Telegram network request.
         """
 
-        async with AsyncSessionFactory() as session:
-            async with session.begin():
-                repository = NotificationRepository(session)
+        async with AsyncSessionFactory() as session, session.begin():
+            repository = NotificationRepository(session)
 
-                recovered_count = (
-                    await repository.recover_stale_notifications(
-                        STALE_CLAIM_TIMEOUT,
-                    )
+            recovered_count = await repository.recover_stale_notifications(
+                STALE_CLAIM_TIMEOUT,
+            )
+
+            if recovered_count:
+                logger.warning(
+                    "Recovered %d stale notification claim(s).",
+                    recovered_count,
                 )
 
-                if recovered_count:
-                    logger.warning(
-                        "Recovered %d stale notification claim(s).",
-                        recovered_count,
-                    )
+            notifications = await repository.claim_pending_notifications(
+                limit=BATCH_SIZE,
+            )
 
-                notifications = (
-                    await repository.claim_pending_notifications(
-                        limit=BATCH_SIZE,
-                    )
-                )
-
-                claimed = [
-                    (notification.id, notification.attempts)
-                    for notification in notifications
-                ]
+            claimed = [
+                (notification.id, notification.attempts)
+                for notification in notifications
+            ]
 
         for notification_id, attempt in claimed:
             await self._deliver(
@@ -119,12 +110,11 @@ class NotificationDispatcher:
         """Deliver one claimed notification and persist its outcome."""
 
         try:
-            async with AsyncSessionFactory() as session:
-                async with session.begin():
-                    repository = NotificationRepository(session)
-                    delivery_data = await repository.get_delivery_data(
-                        notification_id,
-                    )
+            async with AsyncSessionFactory() as session, session.begin():
+                repository = NotificationRepository(session)
+                delivery_data = await repository.get_delivery_data(
+                    notification_id,
+                )
 
             if delivery_data is None:
                 raise ValueError(
@@ -135,8 +125,7 @@ class NotificationDispatcher:
 
         except Exception as exc:
             logger.exception(
-                "Could not retrieve notification data: "
-                "notification_id=%s attempt=%d",
+                "Could not retrieve notification data: notification_id=%s attempt=%d",
                 notification_id,
                 attempt,
             )
@@ -155,8 +144,7 @@ class NotificationDispatcher:
 
         except Exception as exc:
             logger.exception(
-                "Telegram notification delivery failed: "
-                "notification_id=%s attempt=%d",
+                "Telegram notification delivery failed: notification_id=%s attempt=%d",
                 notification_id,
                 attempt,
             )
@@ -167,18 +155,17 @@ class NotificationDispatcher:
             )
             return
 
-        async with AsyncSessionFactory() as session:
-            async with session.begin():
-                repository = NotificationRepository(session)
-                marked = await repository.mark_sent(notification_id)
+        async with AsyncSessionFactory() as session, session.begin():
+            repository = NotificationRepository(session)
+            marked = await repository.mark_sent(notification_id)
 
-                if not marked:
-                    logger.error(
-                        "Could not mark delivered notification as sent: "
-                        "notification_id=%s",
-                        notification_id,
-                    )
-                    return
+            if not marked:
+                logger.error(
+                    "Could not mark delivered notification as sent: "
+                    "notification_id=%s",
+                    notification_id,
+                )
+                return
 
         logger.info(
             "Notification delivered: notification_id=%s attempt=%d",
@@ -197,15 +184,14 @@ class NotificationDispatcher:
             exc,
         )
 
-        async with AsyncSessionFactory() as session:
-            async with session.begin():
-                repository = NotificationRepository(session)
+        async with AsyncSessionFactory() as session, session.begin():
+            repository = NotificationRepository(session)
 
-                status = await repository.schedule_retry(
-                    notification_id=notification_id,
-                    error=f"{type(exc).__name__}: {exc}",
-                    retry_delay=retry_delay,
-                )
+            status = await repository.schedule_retry(
+                notification_id=notification_id,
+                error=f"{type(exc).__name__}: {exc}",
+                retry_delay=retry_delay,
+            )
 
         logger.warning(
             "Notification delivery outcome recorded: "

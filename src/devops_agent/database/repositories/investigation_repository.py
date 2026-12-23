@@ -1,5 +1,4 @@
-
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -130,7 +129,7 @@ class InvestigationRepository:
             .values(
                 status="failed",
                 error="Maximum recovery attempts exhausted.",
-                completed_at=datetime.now(timezone.utc),
+                completed_at=datetime.now(UTC),
             )
             .returning(Investigation.thread_id)
         )
@@ -156,7 +155,7 @@ class InvestigationRepository:
                 report=report,
                 evidence=evidence,
                 specialist_failures=specialist_failures,
-                completed_at=datetime.now(timezone.utc),
+                completed_at=datetime.now(UTC),
                 error=None,
             )
             .returning(Investigation.id)
@@ -180,6 +179,6 @@ class InvestigationRepository:
                 status="failed",
                 error=error,
                 specialist_failures=specialist_failures,
-                completed_at=datetime.now(timezone.utc),
+                completed_at=datetime.now(UTC),
             )
         )

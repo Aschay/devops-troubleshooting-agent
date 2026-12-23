@@ -30,12 +30,14 @@ async def main():
 
     print("\nTesting pods_list_in_namespace...")
     try:
-        result = await tool.ainvoke({
-            "namespace": "agent-test",
-        })
+        result = await tool.ainvoke(
+            {
+                "namespace": "agent-test",
+            }
+        )
         print("SUCCESS:")
         print(result)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"FAILED: {type(exc).__name__}: {exc}")
 
 

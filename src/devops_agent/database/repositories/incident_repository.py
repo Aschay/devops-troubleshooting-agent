@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -10,7 +9,6 @@ from devops_agent.database.models import Incident, IncidentAlert
 
 
 class IncidentRepository:
-
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -98,10 +96,7 @@ class IncidentRepository:
 
     async def lock_fingerprint(self, fingerprint: str) -> None:
         await self.session.execute(
-            text(
-                "SELECT pg_advisory_xact_lock("
-                "hashtextextended(:fingerprint, 0))"
-            ),
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:fingerprint, 0))"),
             {"fingerprint": fingerprint},
         )
 

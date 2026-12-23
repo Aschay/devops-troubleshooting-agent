@@ -1,8 +1,7 @@
-
-import pytest
 import asyncio
 
 import pytest
+
 from devops_agent.agent import coordinator_agent as coordinator_module
 
 
@@ -76,9 +75,7 @@ async def test_coordinator_starts_without_initializing_specialists(
         lambda name: "fake-model",
     )
 
-    coordinator = await coordinator_module.create_coordinator_agent(
-        checkpointer=None
-    )
+    coordinator = await coordinator_module.create_coordinator_agent(checkpointer=None)
 
     assert len(coordinator["tools"]) == 3
     assert captured["name"] == "coordinator_agent"
@@ -196,7 +193,8 @@ async def test_failed_specialist_initialization_does_not_affect_other_specialist
 
     assert prometheus_agent.call_count == 1
     assert kubernetes_agent.call_count == 1
-    
+
+
 @pytest.mark.asyncio
 async def test_concurrent_initialization_creates_only_one_specialist():
     agent = FakeAgent("Prometheus")

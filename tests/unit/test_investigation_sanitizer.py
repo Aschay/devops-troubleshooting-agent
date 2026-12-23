@@ -1,4 +1,3 @@
-
 import unicodedata
 from unittest.mock import patch
 
@@ -47,7 +46,7 @@ def test_valid_investigation_output_is_accepted(valid_evidence):
 
 
 def test_report_must_be_a_string(valid_evidence):
-    with pytest.raises(ValueError, match="must be a string"):
+    with pytest.raises(TypeError, match="must be a string"):
         sanitizer.sanitize_investigation_output(
             report=123,
             evidence=valid_evidence,
@@ -55,7 +54,7 @@ def test_report_must_be_a_string(valid_evidence):
 
 
 def test_evidence_must_be_a_dictionary():
-    with pytest.raises(ValueError, match="must be a dictionary"):
+    with pytest.raises(TypeError, match="must be a dictionary"):
         sanitizer.sanitize_investigation_output(
             report="Investigation report",
             evidence=[],
@@ -227,11 +226,9 @@ def test_valid_failure_is_accepted():
         }
     }
 
-    sanitized_error, sanitized_failures = (
-        sanitizer.validate_and_sanitize_failure(
-            error=error,
-            specialist_failures=failures,
-        )
+    sanitized_error, sanitized_failures = sanitizer.validate_and_sanitize_failure(
+        error=error,
+        specialist_failures=failures,
     )
 
     assert sanitized_error == error

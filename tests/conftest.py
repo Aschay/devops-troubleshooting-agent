@@ -1,4 +1,3 @@
-
 import asyncio
 import sys
 
@@ -50,15 +49,11 @@ async def db_connection(test_engine):
         transaction = await connection.begin()
 
         try:
-            result = await connection.execute(
-                text("SELECT current_database()")
-            )
+            result = await connection.execute(text("SELECT current_database()"))
             database_name = result.scalar_one()
 
             if database_name != "dev_test_db":
-                raise RuntimeError(
-                    f"Tests must use dev_test_db, not {database_name!r}"
-                )
+                raise RuntimeError(f"Tests must use dev_test_db, not {database_name!r}")
 
             yield connection
 

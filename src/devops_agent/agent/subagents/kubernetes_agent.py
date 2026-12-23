@@ -1,14 +1,12 @@
-
 from langchain.agents import create_agent
 
-from devops_agent.integrations.k8s_mcp_client import (
-    get_kubernetes_tools,
-)
-from devops_agent.core.llm import get_llm
 from devops_agent.agent.tools.tool_result_security import (
     SecretsRedactionMiddleware,
 )
-
+from devops_agent.core.llm import get_llm
+from devops_agent.integrations.k8s_mcp_client import (
+    get_kubernetes_tools,
+)
 
 KUBERNETES_AGENT_PROMPT = """
 You are a Kubernetes troubleshooting specialist.

@@ -1,10 +1,9 @@
-
 from langchain_cohere import ChatCohere
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
 from langchain_nvidia_ai_endpoints import ChatNVIDIA
 from langchain_ollama import ChatOllama
 from langchain_openrouter import ChatOpenRouter
-from langchain_google_genai import ChatGoogleGenerativeAI
 
 from devops_agent.core.config import settings
 
@@ -44,8 +43,8 @@ def get_llm(role: str):
             model=model,
             api_key=settings.nvidia_api_key,
             temperature=0,
-            #max_tokens=4096,
-            #reasoning_budget=2048,
+            # max_tokens=4096,
+            # reasoning_budget=2048,
             chat_template_kwargs={"enable_thinking": True},
         )
 
@@ -54,9 +53,9 @@ def get_llm(role: str):
             model=model,
             api_key=settings.openrouter_api_key,
             temperature=0,
-            #max_tokens=4096,
-            #reasoning={"effort": "high"},
-            #max_retries=2,
+            # max_tokens=4096,
+            # reasoning={"effort": "high"},
+            # max_retries=2,
         )
 
     if provider == "cohere":
@@ -72,13 +71,11 @@ def get_llm(role: str):
             base_url=settings.ollama_host,
             temperature=0,
         )
-        
+
     if provider == "gemini":
         return ChatGoogleGenerativeAI(
             model=model,
             api_key=settings.gemini_api_key,
             temperature=0,
-    )
-    raise ValueError(
-        f"Unsupported LLM provider '{provider}' for role '{role}'"
-    )
+        )
+    raise ValueError(f"Unsupported LLM provider '{provider}' for role '{role}'")

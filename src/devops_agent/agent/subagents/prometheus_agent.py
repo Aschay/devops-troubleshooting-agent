@@ -1,13 +1,11 @@
-
 from langchain.agents import create_agent
 
-from devops_agent.core.llm import get_llm
-from devops_agent.core.config import settings
-from devops_agent.integrations.grafana_mcp_client import get_prometheus_tools
 from devops_agent.agent.tools.tool_result_security import (
     SecretsRedactionMiddleware,
 )
-
+from devops_agent.core.config import settings
+from devops_agent.core.llm import get_llm
+from devops_agent.integrations.grafana_mcp_client import get_prometheus_tools
 
 PROMETHEUS_AGENT_PROMPT = f"""
 You are a Prometheus investigation specialist in a DevOps troubleshooting system.

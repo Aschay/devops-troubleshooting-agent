@@ -1,4 +1,3 @@
-
 import json
 from types import SimpleNamespace
 
@@ -68,18 +67,10 @@ def apply_command_update(runtime, result):
 @pytest.mark.asyncio
 async def test_run_specialist_returns_successful_evidence():
     agent = FakeAgent(
-        response={
-            "messages": [
-                SimpleNamespace(content="Pod is in ImagePullBackOff")
-            ]
-        }
+        response={"messages": [SimpleNamespace(content="Pod is in ImagePullBackOff")]}
     )
     runtime = make_runtime(
-        alert_context={
-            "fingerprint-1": {
-                "starts_at": "2026-12-18T08:00:00Z"
-            }
-        }
+        alert_context={"fingerprint-1": {"starts_at": "2026-12-18T08:00:00Z"}}
     )
 
     async def factory():
@@ -102,9 +93,7 @@ async def test_run_specialist_returns_successful_evidence():
 
     assert agent.call_count == 1
     assert "fingerprint-1" in agent.received_input["messages"][0]["content"]
-    assert "2026-12-18T08:00:00Z" in (
-        agent.received_input["messages"][0]["content"]
-    )
+    assert "2026-12-18T08:00:00Z" in (agent.received_input["messages"][0]["content"])
 
 
 @pytest.mark.asyncio
@@ -137,8 +126,7 @@ async def test_run_specialist_records_execution_failure():
             "specialist": "Kubernetes",
             "error_type": "RuntimeError",
             "message": (
-                "Specialist execution failed. "
-                "See application logs for details."
+                "Specialist execution failed. See application logs for details."
             ),
         }
     ]
@@ -224,15 +212,10 @@ async def test_specialist_failure_state_is_isolated_between_investigations():
 
 
 def test_extract_agent_response_from_string_content():
-    response = {
-        "messages": [
-            SimpleNamespace(content="Investigation complete")
-        ]
-    }
+    response = {"messages": [SimpleNamespace(content="Investigation complete")]}
 
     assert (
-        coordinator_module._extract_agent_response(response)
-        == "Investigation complete"
+        coordinator_module._extract_agent_response(response) == "Investigation complete"
     )
 
 
@@ -258,18 +241,10 @@ def test_extract_agent_response_from_text_blocks():
 async def test_other_specialists_remain_usable_after_execution_failure():
     prometheus = FakeAgent(error=RuntimeError("Prometheus unavailable"))
     loki = FakeAgent(
-        response={
-            "messages": [
-                SimpleNamespace(content="Loki evidence found")
-            ]
-        }
+        response={"messages": [SimpleNamespace(content="Loki evidence found")]}
     )
     kubernetes = FakeAgent(
-        response={
-            "messages": [
-                SimpleNamespace(content="Kubernetes evidence found")
-            ]
-        }
+        response={"messages": [SimpleNamespace(content="Kubernetes evidence found")]}
     )
 
     runtime = make_runtime()
@@ -327,6 +302,8 @@ async def test_other_specialists_remain_usable_after_execution_failure():
     assert prometheus.call_count == 1
     assert loki.call_count == 1
     assert kubernetes.call_count == 1
+
+
 @pytest.mark.asyncio
 async def test_successful_specialist_results_preserve_source_attribution():
     specialists = {
@@ -336,13 +313,7 @@ async def test_successful_specialist_results_preserve_source_attribution():
     }
 
     agents = {
-        name: FakeAgent(
-            response={
-                "messages": [
-                    SimpleNamespace(content=evidence)
-                ]
-            }
-        )
+        name: FakeAgent(response={"messages": [SimpleNamespace(content=evidence)]})
         for name, evidence in specialists.items()
     }
 

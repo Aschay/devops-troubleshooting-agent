@@ -21,7 +21,6 @@ from devops_agent.services.investigation_sanitizer import (
     validate_and_sanitize_failure,
 )
 
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["Alertmanager"])
@@ -104,9 +103,7 @@ def _build_alert_context(
         alert_context[fingerprint] = {
             "starts_at": persisted.get("starts_at"),
             "labels": labels if isinstance(labels, dict) else {},
-            "annotations": (
-                annotations if isinstance(annotations, dict) else {}
-            ),
+            "annotations": (annotations if isinstance(annotations, dict) else {}),
         }
 
     return alert_context
@@ -182,12 +179,12 @@ def _extract_final_report(response: dict[str, Any]) -> str:
     messages = response.get("messages")
 
     if not isinstance(messages, list) or not messages:
-        raise ValueError("Coordinator state contains no messages.")
+        raise TypeError("Coordinator state contains no messages.")
 
     content = getattr(messages[-1], "content", None)
 
     if not isinstance(content, str) or not content.strip():
-        raise ValueError("Coordinator state contains no final text report.")
+        raise TypeError("Coordinator state contains no final text report.")
 
     return content
 
@@ -262,13 +259,11 @@ async def _record_investigation_failure(
     raw_failures = _extract_specialist_failures(response)
 
     try:
-        sanitized_error, sanitized_failures = (
-            validate_and_sanitize_failure(
-                error=str(exc),
-                specialist_failures=raw_failures,
-            )
+        sanitized_error, sanitized_failures = validate_and_sanitize_failure(
+            error=str(exc),
+            specialist_failures=raw_failures,
         )
-    except Exception as validation_exc:
+    except Exception as validation_exc: # noqa: BLE001
         logger.error(
             "Investigation failure output validation failed: "
             "incidents=%s thread=%s error_type=%s",
@@ -289,7 +284,7 @@ async def _record_investigation_failure(
             error=sanitized_error,
             specialist_failures=sanitized_failures,
         )
-    except Exception as persistence_exc:
+    except Exception as persistence_exc: # noqa: BLE001
         logger.error(
             "Failed to persist investigation failure: "
             "incidents=%s thread=%s error_type=%s",
@@ -322,9 +317,7 @@ async def _investigate_alerts(
             if isinstance(alert.get("fingerprint"), str)
         ]
 
-        persisted_context = await incident_service.get_alert_context(
-            fingerprints
-        )
+        persisted_context = await incident_service.get_alert_context(fingerprints)
 
         alert_context = _build_alert_context(
             alerts,
@@ -347,7 +340,7 @@ async def _investigate_alerts(
                 }
             },
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.error(
             "Grouped investigation execution failed: "
             "incidents=%s thread=%s error_type=%s",
@@ -369,7 +362,7 @@ async def _investigate_alerts(
             incident_ids,
             thread_id,
         )
-    except Exception as exc:
+    except Exception as exc:  
         logger.exception(
             "Investigation result finalization failed; leaving it running "
             "for recovery: incidents=%s thread=%s error_type=%s",
@@ -387,7 +380,7 @@ def _get_recovery_alerts(
     """Rebuild the original investigation alerts from the stored payload."""
 
     if not isinstance(alertmanager_payload, dict):
-        raise ValueError("Stored Alertmanager payload is missing or invalid.")
+        raise TypeError("Stored Alertmanager payload is missing or invalid.")
 
     webhook = AlertmanagerWebhook.model_validate(alertmanager_payload)
 
@@ -464,7 +457,7 @@ async def recover_running_investigations(
                     )
 
                     if not alerts:
-                        raise ValueError(
+                        raise TypeError(
                             "No eligible firing alerts found in the stored "
                             "Alertmanager payload."
                         )
@@ -474,10 +467,8 @@ async def recover_running_investigations(
                         webhook,
                     )
 
-                    persisted_context = (
-                        await incident_service.get_alert_context(
-                            fingerprints
-                        )
+                    persisted_context = await incident_service.get_alert_context(
+                        fingerprints
                     )
 
                     alert_context = _build_alert_context(
@@ -485,7 +476,7 @@ async def recover_running_investigations(
                         persisted_context,
                     )
 
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.error(
                         "Cannot reconstruct investigation input; marking "
                         "investigation failed: thread_id=%s error_type=%s",
@@ -537,7 +528,7 @@ async def recover_running_investigations(
                 snapshot = await coordinator.aget_state(config)
 
                 if not isinstance(snapshot.values, dict):
-                    raise ValueError(
+                    raise TypeError(
                         "Recovered LangGraph checkpoint has invalid state."
                     )
 
@@ -571,8 +562,7 @@ async def recover_running_investigations(
 
                     if snapshot.next:
                         raise RuntimeError(
-                            "Coordinator graph still has pending nodes "
-                            "after recovery."
+                            "Coordinator graph still has pending nodes after recovery."
                         )
 
                 else:
@@ -601,13 +591,12 @@ async def recover_running_investigations(
             recovered_count += 1
 
             logger.info(
-                "Investigation recovery completed: "
-                "thread_id=%s attempt=%d",
+                "Investigation recovery completed: thread_id=%s attempt=%d",
                 thread_id,
                 recovery_attempt,
             )
 
-        except Exception as exc:
+        except Exception as exc:  
             logger.exception(
                 "Investigation recovery failed; leaving it running: "
                 "thread_id=%s attempt=%s error_type=%s",
@@ -653,9 +642,7 @@ async def receive_alertmanager_webhook(
         for alert in webhook.alerts
     ]
 
-    incidents_to_investigate = (
-        await incident_service.process_alert_events(alerts)
-    )
+    incidents_to_investigate = await incident_service.process_alert_events(alerts)
 
     if not incidents_to_investigate:
         return {
@@ -667,13 +654,11 @@ async def receive_alertmanager_webhook(
     incident_ids = list(set(incidents_to_investigate.values()))
     thread_id = f"investigation:{uuid4()}"
 
-    claimed_incident_ids = (
-        await incident_service.claim_and_start_investigation(
-            incident_ids,
-            thread_id,
-            alertmanager_payload,
-            incidents_to_investigate=incidents_to_investigate,
-        )
+    claimed_incident_ids = await incident_service.claim_and_start_investigation(
+        incident_ids,
+        thread_id,
+        alertmanager_payload,
+        incidents_to_investigate=incidents_to_investigate,
     )
 
     if not claimed_incident_ids:

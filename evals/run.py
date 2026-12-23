@@ -1,4 +1,3 @@
-
 """Main entry point for DevOps Assistant evaluations."""
 
 from __future__ import annotations
@@ -9,15 +8,14 @@ import hashlib
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from evals.evaluators.deterministic import evaluate_deterministic
-from evals.evaluators.llm_judge import evaluate_investigation_quality
 from evals.evaluators.judge_model import create_judge_model
+from evals.evaluators.llm_judge import evaluate_investigation_quality
 from evals.targets.live_agent import run_live_case
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATASET = PROJECT_ROOT / "evals" / "datasets" / "incidents.jsonl"
@@ -37,7 +35,7 @@ def new_id() -> str:
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def utc_timestamp(value: datetime | None = None) -> str:
@@ -81,9 +79,7 @@ def load_dataset(path: Path) -> list[dict[str, Any]]:
 
             case_id = case.get("case_id")
             if not isinstance(case_id, str) or not case_id.strip():
-                raise EvaluationRunError(
-                    f"Line {line_number} has no valid case_id."
-                )
+                raise EvaluationRunError(f"Line {line_number} has no valid case_id.")
 
             if case_id in seen_ids:
                 raise EvaluationRunError(
@@ -117,9 +113,7 @@ def select_cases(
     selected = [case for case in cases if case["case_id"] == case_id]
 
     if not selected:
-        raise EvaluationRunError(
-            f"Case {case_id!r} was not found in the dataset."
-        )
+        raise EvaluationRunError(f"Case {case_id!r} was not found in the dataset.")
 
     return selected
 
@@ -139,10 +133,7 @@ def save_execution_record(
     output_path = (
         output_dir
         / "executions"
-        / (
-            f"{safe_case_id}_{utc_timestamp(recorded_at)}"
-            f"_exec-{execution_id}.json"
-        )
+        / (f"{safe_case_id}_{utc_timestamp(recorded_at)}_exec-{execution_id}.json")
     )
 
     record = {
@@ -189,9 +180,7 @@ def save_case_evaluation(
             "case_id": case_id,
             "evaluation_type": evaluation_type,
             "evaluated_at": evaluated_at.isoformat(),
-            "execution_file": relative_results_path(
-                execution_path, output_dir
-            ),
+            "execution_file": relative_results_path(execution_path, output_dir),
             "evaluation": evaluation_result,
         },
         output_path,
@@ -230,9 +219,7 @@ def save_judge_result(
             "evaluation_id": evaluation_id,
             "case_id": case_id,
             "evaluated_at": evaluated_at.isoformat(),
-            "execution_file": relative_results_path(
-                execution_path, output_dir
-            ),
+            "execution_file": relative_results_path(execution_path, output_dir),
             "llm_judge_evaluation": judge_result,
         },
         output_path,
@@ -259,9 +246,7 @@ def load_execution_records(
     """Load and validate saved execution records."""
 
     if not executions_dir.is_dir():
-        raise EvaluationRunError(
-            f"Execution directory not found: {executions_dir}"
-        )
+        raise EvaluationRunError(f"Execution directory not found: {executions_dir}")
 
     records = []
 
@@ -293,9 +278,7 @@ def load_execution_records(
         records.append((execution_path, record))
 
     if not records:
-        raise EvaluationRunError(
-            f"No execution records found in {executions_dir}."
-        )
+        raise EvaluationRunError(f"No execution records found in {executions_dir}.")
 
     return records
 
@@ -310,12 +293,10 @@ def execution_record_time(
 
     if isinstance(recorded_at, str):
         try:
-            timestamp = datetime.fromisoformat(
-                recorded_at.replace("Z", "+00:00")
-            )
+            timestamp = datetime.fromisoformat(recorded_at)
 
             if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=timezone.utc)
+                timestamp = timestamp.replace(tzinfo=UTC)
 
             return timestamp.timestamp()
 
@@ -354,8 +335,7 @@ def select_latest_executions(
 
     if missing:
         raise EvaluationRunError(
-            "No saved execution found for dataset case(s): "
-            + ", ".join(missing)
+            "No saved execution found for dataset case(s): " + ", ".join(missing)
         )
 
     return [
@@ -378,9 +358,9 @@ def get_execution_id(
     if isinstance(execution_id, str) and execution_id:
         return execution_id
 
-    digest = hashlib.sha256(
-        str(execution_path.resolve()).encode("utf-8")
-    ).hexdigest()[:8]
+    digest = hashlib.sha256(str(execution_path.resolve()).encode("utf-8")).hexdigest()[
+        :8
+    ]
 
     return f"legacy-{digest}"
 
@@ -423,9 +403,7 @@ async def evaluate_records(
             "case_id": case_id,
             "status": "completed",
             "execution_id": execution_id,
-            "execution_file": relative_results_path(
-                execution_path, output_dir
-            ),
+            "execution_file": relative_results_path(execution_path, output_dir),
         }
 
         print(f"\nEvaluating: {case_id}")
@@ -456,22 +434,18 @@ async def evaluate_records(
                 )
 
                 print(
-                    "Deterministic checks: "
-                    f"{deterministic_result.get('summary', {})}"
+                    f"Deterministic checks: {deterministic_result.get('summary', {})}"
                 )
                 print(f"Deterministic evaluation file: {evaluation_path}")
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 result["status"] = "failed"
                 result["deterministic_error"] = {
                     "type": type(exc).__name__,
                     "message": str(exc),
                 }
 
-                print(
-                    f"Deterministic evaluation failed: "
-                    f"{type(exc).__name__}: {exc}"
-                )
+                print(f"Deterministic evaluation failed: {type(exc).__name__}: {exc}")
 
         if suite_includes_judge(suite):
             evaluation_id = new_id()
@@ -505,23 +479,18 @@ async def evaluate_records(
                     f"Saved: {judgment_path}"
                 )
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 result["status"] = "failed"
                 result["llm_judge_error"] = {
                     "type": type(exc).__name__,
                     "message": str(exc),
                 }
 
-                print(
-                    f"LLM judge failed: {type(exc).__name__}: {exc}"
-                )
+                print(f"LLM judge failed: {type(exc).__name__}: {exc}")
 
         case_results.append(result)
 
-    completed = sum(
-        item["status"] == "completed"
-        for item in case_results
-    )
+    completed = sum(item["status"] == "completed" for item in case_results)
 
     results = {
         "schema_version": "1.0",
@@ -549,16 +518,11 @@ async def run_offline_evaluations(
 
     cases = select_cases(load_dataset(dataset_path), case_id)
 
-    records = load_execution_records(
-        output_dir / "executions"
-    )
+    records = load_execution_records(output_dir / "executions")
 
     latest_records = select_latest_executions(records, cases)
 
-    print(
-        f"\nOffline mode: selected {len(latest_records)} "
-        "latest saved execution(s)."
-    )
+    print(f"\nOffline mode: selected {len(latest_records)} latest saved execution(s).")
 
     return await evaluate_records(
         records=latest_records,
@@ -592,9 +556,7 @@ async def run_live_evaluations(
             execution = await run_live_case(case)
 
             if not isinstance(execution, dict):
-                raise EvaluationRunError(
-                    "run_live_case() must return a dictionary."
-                )
+                raise EvaluationRunError("run_live_case() must return a dictionary.")
 
             execution_path, execution_id = save_execution_record(
                 case_id=current_case_id,
@@ -616,7 +578,7 @@ async def run_live_evaluations(
             print(f"Execution ID: {execution_id}")
             print(f"Execution record: {execution_path}")
 
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             live_failures.append(
                 {
                     "case_id": current_case_id,
@@ -663,9 +625,7 @@ async def run_live_evaluations(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Run DevOps Assistant evaluations."
-    )
+    parser = argparse.ArgumentParser(description="Run DevOps Assistant evaluations.")
 
     parser.add_argument(
         "--dataset",
@@ -699,10 +659,7 @@ def main() -> None:
         "--suite",
         choices=VALID_SUITES,
         default="all",
-        help=(
-            "Evaluation suite: all, deterministic, or llm_judge "
-            "(default: all)."
-        ),
+        help=("Evaluation suite: all, deterministic, or llm_judge (default: all)."),
     )
 
     args = parser.parse_args()

@@ -1,4 +1,3 @@
-
 import json
 from types import SimpleNamespace
 
@@ -18,11 +17,7 @@ class FakeAgent:
         self.received_input = input_data
 
         return {
-            "messages": [
-                SimpleNamespace(
-                    content=f"{self.name} investigation result"
-                )
-            ]
+            "messages": [SimpleNamespace(content=f"{self.name} investigation result")]
         }
 
 
@@ -159,9 +154,7 @@ async def test_specialist_tool_routes_to_correct_agent(
 
     assert data["specialist"] == expected_specialist
     assert data["status"] == "success"
-    assert data["evidence"] == (
-        f"{expected_specialist} investigation result"
-    )
+    assert data["evidence"] == (f"{expected_specialist} investigation result")
 
     assert agents[expected_specialist].call_count == 1
 

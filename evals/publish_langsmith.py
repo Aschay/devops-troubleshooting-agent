@@ -3,16 +3,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from devops_agent.core.config import settings as app_settings
 from langsmith import Client
 
+from devops_agent.core.config import settings as app_settings
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATASET_NAME = "devops-agent-evaluation-v2"
+
+DEFAULT_DATASET_NAME = "devops-agent-evaluation-v3"
 DEFAULT_DATASET_FILE = ROOT / "evals" / "datasets" / "incidents.jsonl"
 
 JUDGE_DIMENSIONS = (
@@ -23,11 +25,7 @@ JUDGE_DIMENSIONS = (
     "remediation_quality_and_safety",
 )
 
-TOKEN_FIELDS = (
-    "input_tokens",
-    "output_tokens",
-    "total_tokens",
-)
+TOKEN_METRIC_DIVISOR = 1000.0
 
 
 class PublishError(RuntimeError):
@@ -47,32 +45,50 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         action="append",
         required=True,
-        help="Saved execution, deterministic evaluation, or judge JSON file. "
-        "Repeat this option to supply multiple files.",
+        help=(
+            "Saved execution, deterministic evaluation, or LLM judge "
+            "JSON file. Repeat this option for multiple files."
+        ),
     )
+
     parser.add_argument(
         "--dataset-file",
         type=Path,
         default=DEFAULT_DATASET_FILE,
-        help=f"Incident JSONL file (default: {DEFAULT_DATASET_FILE}).",
+        help="Source incidents.jsonl file.",
     )
+
     parser.add_argument(
         "--dataset-name",
         default=DEFAULT_DATASET_NAME,
         help=f"LangSmith dataset name (default: {DEFAULT_DATASET_NAME}).",
     )
+
     parser.add_argument(
         "--experiment-prefix",
-        default="devops-agent-evaluation",
+        default="devops-agent-saved-results",
         help="Prefix for the LangSmith experiment name.",
     )
+
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Validate and preview without contacting LangSmith.",
+        help="Validate and preview without changing LangSmith.",
     )
 
     return parser.parse_args()
+
+
+def canonical_json(value: Any) -> str:
+    """Return a stable JSON representation for matching payloads."""
+
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -82,6 +98,7 @@ def load_json(path: Path) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8") as file:
             value = json.load(file)
+
     except (OSError, json.JSONDecodeError) as exc:
         raise PublishError(f"Could not read {path}: {exc}") from exc
 
@@ -91,7 +108,11 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def load_incident_cases(path: Path) -> dict[str, dict[str, Any]]:
+def load_incident_cases(
+    path: Path,
+) -> dict[str, dict[str, Any]]:
+    """Load original Alertmanager payloads and reference criteria."""
+
     if not path.is_file():
         raise PublishError(f"Dataset file not found: {path}")
 
@@ -110,44 +131,42 @@ def load_incident_cases(path: Path) -> dict[str, dict[str, Any]]:
                         f"Invalid JSONL at {path}:{line_number}: {exc}"
                     ) from exc
 
+                if not isinstance(case, dict):
+                    raise PublishError(f"Invalid case at {path}:{line_number}.")
+
                 case_id = case.get("case_id")
-                case_input = case.get("input")
+                input_data = case.get("input")
                 reference = case.get("reference")
 
                 if not isinstance(case_id, str) or not case_id.strip():
-                    raise PublishError(
-                        f"Missing or invalid case_id at {path}:{line_number}."
-                    )
+                    raise PublishError(f"Missing case_id at {path}:{line_number}.")
 
                 if case_id in cases:
                     raise PublishError(f"Duplicate case_id: {case_id}")
 
-                if not isinstance(case_input, dict):
-                    raise PublishError(
-                        f"Missing input object for case {case_id}."
-                    )
+                if not isinstance(input_data, dict):
+                    raise PublishError(f"Missing input for {case_id}.")
 
-                payload = case_input.get("payload")
+                if input_data.get("type") != "alertmanager_webhook":
+                    raise PublishError(f"Unsupported input type for {case_id}.")
+
+                payload = input_data.get("payload")
+
                 if not isinstance(payload, dict):
-                    raise PublishError(
-                        f"Missing Alertmanager payload for case {case_id}."
-                    )
+                    raise PublishError(f"Missing Alertmanager payload for {case_id}.")
 
                 if not isinstance(reference, dict):
-                    raise PublishError(
-                        f"Missing reference object for case {case_id}."
-                    )
+                    raise PublishError(f"Missing reference object for {case_id}.")
 
                 cases[case_id] = {
-                    "inputs": {
-                        "case_id": case_id,
-                        "alertmanager_payload": payload,
-                    },
+                    "inputs": payload,
                     "reference_outputs": reference,
+                    "description": case.get("description"),
+                    "tags": case.get("tags", []),
                 }
 
     except OSError as exc:
-        raise PublishError(f"Could not read dataset file: {exc}") from exc
+        raise PublishError(f"Could not read dataset file {path}: {exc}") from exc
 
     if not cases:
         raise PublishError("The incident dataset contains no cases.")
@@ -158,6 +177,8 @@ def load_incident_cases(path: Path) -> dict[str, dict[str, Any]]:
 def load_saved_results(
     result_files: list[Path],
 ) -> dict[str, dict[str, Any]]:
+    """Associate saved evaluations with their original executions."""
+
     executions: dict[str, dict[str, Any]] = {}
     deterministic: dict[str, dict[str, Any]] = {}
     judgments: dict[str, dict[str, Any]] = {}
@@ -179,9 +200,8 @@ def load_saved_results(
             kind = "execution"
             value = record["execution"]
 
-        elif (
-            record.get("evaluation_type") == "deterministic"
-            and isinstance(record.get("evaluation"), dict)
+        elif record.get("evaluation_type") == "deterministic" and isinstance(
+            record.get("evaluation"), dict
         ):
             target = deterministic
             kind = "deterministic evaluation"
@@ -193,31 +213,24 @@ def load_saved_results(
             value = record["llm_judge_evaluation"]
 
             if value.get("status") != "completed":
-                raise PublishError(
-                    f"LLM judge result is not completed: {path}"
-                )
+                raise PublishError(f"LLM judge result is not completed: {path}")
 
         else:
             raise PublishError(f"Unrecognized result file: {path}")
 
         if execution_id in target:
-            raise PublishError(
-                f"Duplicate {kind} for execution {execution_id}."
-            )
+            raise PublishError(f"Duplicate {kind} for execution {execution_id}.")
 
         target[execution_id] = {
             "case_id": case_id,
             "value": value,
-            "file": path,
             "record": record,
         }
 
     if not executions:
         raise PublishError("No execution records were supplied.")
 
-    unknown_ids = (
-        set(deterministic) | set(judgments)
-    ) - set(executions)
+    unknown_ids = (set(deterministic) | set(judgments)) - set(executions)
 
     if unknown_ids:
         raise PublishError(
@@ -233,7 +246,7 @@ def load_saved_results(
         if case_id in results:
             raise PublishError(
                 f"Multiple executions supplied for case {case_id}. "
-                "Supply one execution per case."
+                "Supply only one execution per case."
             )
 
         result: dict[str, Any] = {
@@ -243,22 +256,22 @@ def load_saved_results(
         }
 
         deterministic_result = deterministic.get(execution_id)
+
         if deterministic_result is not None:
             if deterministic_result["case_id"] != case_id:
                 raise PublishError(
-                    f"Deterministic evaluation case mismatch for "
-                    f"execution {execution_id}."
+                    f"Deterministic evaluation case mismatch "
+                    f"for execution {execution_id}."
                 )
-            result["deterministic_evaluation"] = (
-                deterministic_result["value"]
-            )
+
+            result["deterministic_evaluation"] = deterministic_result["value"]
 
         judge_result = judgments.get(execution_id)
+
         if judge_result is not None:
             if judge_result["case_id"] != case_id:
-                raise PublishError(
-                    f"LLM judge case mismatch for execution {execution_id}."
-                )
+                raise PublishError(f"Judge case mismatch for execution {execution_id}.")
+
             result["llm_judge_evaluation"] = judge_result["value"]
 
         results[case_id] = result
@@ -266,107 +279,210 @@ def load_saved_results(
     return results
 
 
-def get_token_value(
-    token_usage: dict[str, Any],
-    field: str,
+def get_numeric_value(
+    value: Any,
+    *names: str,
 ) -> int | float | None:
-    value = token_usage.get(field)
+    """Read the first available numeric value without treating missing as zero."""
 
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return value
+    if not isinstance(value, dict):
+        return None
+
+    for name in names:
+        candidate = value.get(name)
+
+        if (
+            isinstance(candidate, (int, float))
+            and not isinstance(candidate, bool)
+            and candidate >= 0
+        ):
+            return candidate
 
     return None
 
 
-def build_published_output(
-    case_id: str,
-    result: dict[str, Any],
-) -> dict[str, Any]:
-    execution = result["execution"]
-    execution_record = result["execution_record"]
+def get_execution_metrics(
+    execution: dict[str, Any],
+) -> dict[str, int | float]:
+    """Extract historical measurements from the saved execution."""
 
-    token_usage = execution.get("token_usage")
-    if not isinstance(token_usage, dict):
-        token_usage = {}
+    metrics: dict[str, int | float] = {}
 
     coordinator_calls = execution.get("coordinator_tool_calls")
     specialist_calls = execution.get("tool_interactions")
 
     coordinator_count = (
-        len(coordinator_calls)
-        if isinstance(coordinator_calls, list)
-        else None
+        len(coordinator_calls) if isinstance(coordinator_calls, list) else None
     )
+
     specialist_count = (
-        len(specialist_calls)
-        if isinstance(specialist_calls, list)
-        else None
+        len(specialist_calls) if isinstance(specialist_calls, list) else None
     )
 
-    total_count = (
-        coordinator_count + specialist_count
-        if coordinator_count is not None and specialist_count is not None
-        else None
+    if coordinator_count is not None:
+        metrics["coordinator_tool_calls"] = coordinator_count
+
+    if specialist_count is not None:
+        metrics["specialist_tool_calls"] = specialist_count
+
+    if coordinator_count is not None and specialist_count is not None:
+        metrics["total_tool_calls"] = coordinator_count + specialist_count
+
+    duration = execution.get("duration_seconds")
+
+    if (
+        isinstance(duration, (int, float))
+        and not isinstance(duration, bool)
+        and duration >= 0
+    ):
+        metrics["duration_seconds"] = duration
+
+    usage = execution.get("token_usage")
+
+    input_tokens = get_numeric_value(
+        usage,
+        "input_tokens",
+        "prompt_tokens",
     )
 
-    output: dict[str, Any] = {
+    output_tokens = get_numeric_value(
+        usage,
+        "output_tokens",
+        "completion_tokens",
+    )
+
+    total_tokens = get_numeric_value(usage, "total_tokens")
+
+    if total_tokens is None and (
+        input_tokens is not None and output_tokens is not None
+    ):
+        total_tokens = input_tokens + output_tokens
+
+    # LangSmith feedback scores have a maximum absolute value of 99,999.9999.
+    # Publish token counts in thousands to stay below that limit.
+    # Exact token counts remain available in the experiment output.
+    if input_tokens is not None:
+        metrics["input_tokens_k"] = input_tokens / TOKEN_METRIC_DIVISOR
+
+    if output_tokens is not None:
+        metrics["output_tokens_k"] = output_tokens / TOKEN_METRIC_DIVISOR
+
+    if total_tokens is not None:
+        metrics["total_tokens_k"] = total_tokens / TOKEN_METRIC_DIVISOR
+
+    return metrics
+
+
+def get_judge_metrics(
+    evaluation: dict[str, Any],
+) -> dict[str, float]:
+    """Extract saved judge scores, normalizing them to 0–1."""
+
+    metrics: dict[str, float] = {}
+
+    overall = evaluation.get("overall_score")
+
+    if isinstance(overall, (int, float)) and not isinstance(overall, bool):
+        metrics["llm_judge_overall"] = float(overall) / 100.0
+
+    scores = evaluation.get("scores", {})
+
+    if not isinstance(scores, dict):
+        return metrics
+
+    for dimension in JUDGE_DIMENSIONS:
+        value = scores.get(dimension)
+
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            metrics[f"llm_judge_{dimension}"] = float(value) / 100.0
+
+    return metrics
+
+
+def get_deterministic_metrics(
+    evaluation: dict[str, Any],
+) -> dict[str, float]:
+    """Extract the saved deterministic evaluation result."""
+
+    summary = evaluation.get("summary")
+
+    if not isinstance(summary, dict):
+        return {}
+
+    success = summary.get("success")
+
+    if not isinstance(success, bool):
+        return {}
+
+    return {"deterministic_success": float(success)}
+
+
+def build_experiment_output(
+    case_id: str,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Build the actual investigation output from saved execution data."""
+
+    execution = result["execution"]
+    execution_record = result["execution_record"]
+
+    return {
+        "coordinator_report": execution.get("coordinator_report"),
+        "investigation_evidence": {
+            "specialist_invocations": execution.get(
+                "specialist_invocations",
+                [],
+            ),
+            "specialist_reports": execution.get(
+                "specialist_reports",
+                [],
+            ),
+            "coordinator_tool_calls": execution.get(
+                "coordinator_tool_calls",
+                [],
+            ),
+            "tool_interactions": execution.get(
+                "tool_interactions",
+                [],
+            ),
+            "unavailable_evidence": execution.get(
+                "unavailable_evidence",
+                [],
+            ),
+            "token_usage": execution.get("token_usage"),
+            "duration_seconds": execution.get("duration_seconds"),
+        },
         "case_id": case_id,
         "execution_id": result["execution_id"],
-        "execution_metadata": {
-            "recorded_at": execution_record.get("recorded_at"),
-            "schema_version": execution_record.get("schema_version"),
-            "execution_file": str(
-                execution_record.get("_source_file", "")
-            ) or None,
-        },
-        "coordinator_report": execution.get("coordinator_report"),
-        "specialist_invocations": execution.get("specialist_invocations"),
-        "specialist_reports": execution.get("specialist_reports"),
-        "coordinator_tool_calls": coordinator_calls,
-        "tool_interactions": specialist_calls,
-        "tool_call_counts": {
-            "coordinator": coordinator_count,
-            "specialist": specialist_count,
-            "total": total_count,
-        },
-        "unavailable_evidence": execution.get("unavailable_evidence"),
-        "token_usage": token_usage,
-        "duration_seconds": execution.get("duration_seconds"),
+        "recorded_at": execution_record.get("recorded_at"),
     }
 
-    if "deterministic_evaluation" in result:
-        output["deterministic_evaluation"] = (
-            result["deterministic_evaluation"]
-        )
 
-    if "llm_judge_evaluation" in result:
-        output["llm_judge_evaluation"] = (
-            result["llm_judge_evaluation"]
-        )
+def get_example_case_id(example: Any) -> str | None:
+    """Find a case ID in dataset example metadata or inputs."""
 
-    return output
+    metadata = getattr(example, "metadata", None) or {}
+    inputs = getattr(example, "inputs", None) or {}
 
-
-def get_example_reference_outputs(example: Any) -> dict[str, Any]:
-    value = getattr(example, "reference_outputs", None)
-
-    if value is None:
-        value = getattr(example, "outputs", None)
-
-    return value or {}
+    return metadata.get("case_id") or inputs.get("case_id")
 
 
 def ensure_dataset_and_examples(
     client: Client,
     dataset_name: str,
     incident_cases: dict[str, dict[str, Any]],
-) -> list[Any]:
-    datasets = list(client.list_datasets(dataset_name=dataset_name, limit=2))
+) -> Any:
+    """Create or correct dataset examples using LangSmith Example objects."""
+
+    datasets = list(
+        client.list_datasets(
+            dataset_name=dataset_name,
+            limit=2,
+        )
+    )
 
     if len(datasets) > 1:
-        raise PublishError(
-            f"Multiple LangSmith datasets named {dataset_name} were found."
-        )
+        raise PublishError(f"Multiple datasets named {dataset_name} were found.")
 
     if datasets:
         dataset = datasets[0]
@@ -374,206 +490,140 @@ def ensure_dataset_and_examples(
         dataset = client.create_dataset(
             dataset_name=dataset_name,
             description=(
-                "DevOps Assistant incident evaluation dataset. "
-                "Inputs contain the original Alertmanager webhook payload; "
-                "reference outputs contain the incident reference criteria."
+                "DevOps Assistant evaluation dataset. "
+                "Inputs are original Alertmanager webhook payloads. "
+                "Reference outputs contain incident reference criteria."
             ),
         )
 
     examples_by_case: dict[str, Any] = {}
 
     for example in client.list_examples(dataset_id=dataset.id):
-        case_id = (example.inputs or {}).get("case_id")
+        case_id = get_example_case_id(example)
 
         if case_id not in incident_cases:
             continue
 
         if case_id in examples_by_case:
-            raise PublishError(
-                f"Duplicate dataset examples found for case {case_id}."
-            )
-
-        expected = incident_cases[case_id]
-        actual_inputs = example.inputs or {}
-        actual_reference = get_example_reference_outputs(example)
-
-        if actual_inputs != expected["inputs"]:
-            raise PublishError(
-                f"Existing dataset input differs for case {case_id}. "
-                "The existing example was not overwritten."
-            )
-
-        if actual_reference != expected["reference_outputs"]:
-            raise PublishError(
-                f"Existing reference output differs for case {case_id}. "
-                "The existing example was not overwritten."
-            )
+            raise PublishError(f"Duplicate dataset examples found for {case_id}.")
 
         examples_by_case[case_id] = example
 
     for case_id, case in incident_cases.items():
-        if case_id in examples_by_case:
+        existing = examples_by_case.get(case_id)
+
+        metadata = (
+            dict(getattr(existing, "metadata", None) or {})
+            if existing is not None
+            else {}
+        )
+
+        metadata.update(
+            {
+                "case_id": case_id,
+                "description": case.get("description"),
+                "tags": case.get("tags", []),
+            }
+        )
+
+        if existing is None:
+            client.create_example(
+                inputs=case["inputs"],
+                outputs=case["reference_outputs"],
+                dataset_id=dataset.id,
+                metadata=metadata,
+            )
+        else:
+            client.update_example(
+                example_id=existing.id,
+                inputs=case["inputs"],
+                outputs=case["reference_outputs"],
+                metadata=metadata,
+            )
+
+    # Return the dataset, not the create/update responses.
+    # Those responses may be dictionaries rather than Example objects.
+    return dataset
+
+
+def load_langsmith_examples(
+    client: Client,
+    dataset_id: Any,
+    expected_case_ids: set[str],
+) -> list[Any]:
+    """Fetch SDK Example objects for the selected cases."""
+
+    examples_by_case: dict[str, Any] = {}
+
+    for example in client.list_examples(dataset_id=dataset_id):
+        case_id = get_example_case_id(example)
+
+        if case_id not in expected_case_ids:
             continue
 
-        example = client.create_example(
-            inputs=case["inputs"],
-            reference_outputs=case["reference_outputs"],
-            dataset_id=dataset.id,
-            metadata={"case_id": case_id},
-        )
+        if case_id in examples_by_case:
+            raise PublishError(f"Duplicate dataset examples found for {case_id}.")
+
         examples_by_case[case_id] = example
 
-    return [
-        examples_by_case[case_id]
-        for case_id in sorted(incident_cases)
-    ]
+    missing = expected_case_ids - set(examples_by_case)
+
+    if missing:
+        raise PublishError(
+            "Dataset examples could not be reloaded for: " + ", ".join(sorted(missing))
+        )
+
+    return [examples_by_case[case_id] for case_id in sorted(expected_case_ids)]
 
 
-def make_saved_score_evaluator(
-    metric_name: str,
-    score_path: tuple[str, ...],
-    scale: float = 1.0,
-) -> Callable:
-    def evaluator(
-        inputs: dict,
-        outputs: dict,
-        reference_outputs: dict,
-    ) -> dict:
-        value: Any = outputs
-
-        for key in score_path:
-            if not isinstance(value, dict):
-                value = None
-                break
-            value = value.get(key)
-
-        if value is None:
-            raise ValueError(f"Missing saved score for {metric_name}.")
-
-        return {
-            "key": metric_name,
-            "score": float(value) / scale,
-            "comment": f"Published saved score: {value}",
-        }
-
-    evaluator.__name__ = metric_name
-    return evaluator
-
-
-def make_numeric_evaluator(
-    metric_name: str,
-    value_path: tuple[str, ...],
-) -> Callable:
-    def evaluator(
-        inputs: dict,
-        outputs: dict,
-        reference_outputs: dict,
-    ) -> dict:
-        value: Any = outputs
-
-        for key in value_path:
-            if not isinstance(value, dict):
-                value = None
-                break
-            value = value.get(key)
-
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise ValueError(f"Missing numeric value for {metric_name}.")
-
-        return {
-            "key": metric_name,
-            "score": float(value),
-        }
-
-    evaluator.__name__ = metric_name
-    return evaluator
-
-
-def build_evaluators(
+def build_saved_metrics_evaluator(
     saved_results: dict[str, dict[str, Any]],
-    published_outputs: dict[str, dict[str, Any]],
-) -> list[Callable]:
-    evaluators: list[Callable] = []
+    payload_to_case: dict[str, str],
+) -> Callable:
+    """Publish only metrics available for each individual case."""
 
-    if all(
-        "deterministic_evaluation" in result
-        for result in saved_results.values()
-    ):
-        evaluators.append(
-            make_saved_score_evaluator(
-                "deterministic_success",
-                ("deterministic_evaluation", "summary", "success"),
-            )
-        )
+    def evaluator(
+        inputs: dict,
+        outputs: dict,
+        reference_outputs: dict,
+    ) -> list[dict[str, Any]]:
+        case_id = payload_to_case.get(canonical_json(inputs))
 
-    if all(
-        "llm_judge_evaluation" in result
-        for result in saved_results.values()
-    ):
-        evaluators.append(
-            make_saved_score_evaluator(
-                "llm_judge_overall",
-                ("llm_judge_evaluation", "overall_score"),
-                scale=100.0,
-            )
-        )
+        if case_id is None:
+            raise ValueError("Could not match the experiment input to a saved case.")
 
-        for dimension in JUDGE_DIMENSIONS:
-            evaluators.append(
-                make_saved_score_evaluator(
-                    f"llm_judge_{dimension}",
-                    ("llm_judge_evaluation", "scores", dimension),
-                    scale=100.0,
-                )
-            )
+        result = saved_results[case_id]
+        execution = result["execution"]
 
-    numeric_metrics = {
-        "coordinator_tool_calls": ("tool_call_counts", "coordinator"),
-        "specialist_tool_calls": ("tool_call_counts", "specialist"),
-        "total_tool_calls": ("tool_call_counts", "total"),
-        "duration_seconds": ("duration_seconds",),
-    }
+        metrics: dict[str, int | float] = {}
+        metrics.update(get_execution_metrics(execution))
 
-    for metric_name, path in numeric_metrics.items():
-        if all(
-            _get_nested(published_outputs[case_id], path) is not None
-            for case_id in published_outputs
-        ):
-            evaluators.append(make_numeric_evaluator(metric_name, path))
+        deterministic = result.get("deterministic_evaluation")
 
-    for token_field in TOKEN_FIELDS:
-        if all(
-            get_token_value(
-                published_outputs[case_id].get("token_usage") or {},
-                token_field,
-            ) is not None
-            for case_id in published_outputs
-        ):
-            evaluators.append(
-                make_numeric_evaluator(
-                    token_field,
-                    ("token_usage", token_field),
-                )
-            )
+        if isinstance(deterministic, dict):
+            metrics.update(get_deterministic_metrics(deterministic))
 
-    return evaluators
+        judgment = result.get("llm_judge_evaluation")
 
+        if isinstance(judgment, dict):
+            metrics.update(get_judge_metrics(judgment))
 
-def _get_nested(
-    value: dict[str, Any],
-    path: tuple[str, ...],
-) -> Any:
-    current: Any = value
+        return [
+            {
+                "key": metric_name,
+                "score": float(value),
+                "comment": f"Saved {metric_name}: {value}",
+            }
+            for metric_name, value in metrics.items()
+        ]
 
-    for key in path:
-        if not isinstance(current, dict):
-            return None
-        current = current.get(key)
-
-    return current
+    evaluator.__name__ = "saved_execution_metrics"
+    return evaluator
 
 
 def configure_langsmith() -> None:
+    """Configure LangSmith using the application's settings."""
+
     if not app_settings.langsmith_api_key:
         raise PublishError("LANGSMITH_API_KEY is missing.")
 
@@ -583,6 +633,34 @@ def configure_langsmith() -> None:
         os.environ["LANGSMITH_ENDPOINT"] = app_settings.langsmith_endpoint
 
 
+def validate_cases(
+    incident_cases: dict[str, dict[str, Any]],
+    saved_results: dict[str, dict[str, Any]],
+) -> None:
+    missing = set(saved_results) - set(incident_cases)
+
+    if missing:
+        raise PublishError(
+            "Saved executions have no matching incident cases: "
+            + ", ".join(sorted(missing))
+        )
+
+    for case_id, result in saved_results.items():
+        report = result["execution"].get("coordinator_report")
+
+        if not isinstance(report, str) or not report.strip():
+            raise PublishError(
+                f"Execution {result['execution_id']} for {case_id} "
+                "has no coordinator report."
+            )
+
+        if (
+            "deterministic_evaluation" not in result
+            and "llm_judge_evaluation" not in result
+        ):
+            raise PublishError(f"No saved evaluation was supplied for {case_id}.")
+
+
 def main() -> None:
     args = parse_args()
 
@@ -590,74 +668,65 @@ def main() -> None:
         incident_cases = load_incident_cases(args.dataset_file)
         saved_results = load_saved_results(args.result_file)
 
-        missing_cases = set(saved_results) - set(incident_cases)
-        if missing_cases:
-            raise PublishError(
-                "Saved executions have no matching incident dataset cases: "
-                + ", ".join(sorted(missing_cases))
-            )
+        validate_cases(incident_cases, saved_results)
 
-        published_outputs = {
-            case_id: build_published_output(case_id, result)
-            for case_id, result in saved_results.items()
-        }
+        selected_cases = {case_id: incident_cases[case_id] for case_id in saved_results}
 
-        evaluators = build_evaluators(
-            saved_results,
-            published_outputs,
-        )
+        payload_to_case: dict[str, str] = {}
 
-        if not evaluators:
-            raise PublishError(
-                "No complete saved evaluation suite was supplied."
-            )
+        for case_id, case in selected_cases.items():
+            key = canonical_json(case["inputs"])
 
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            if key in payload_to_case:
+                raise PublishError(
+                    "Two cases have identical Alertmanager payloads; "
+                    "cannot safely match their experiment outputs."
+                )
+
+            payload_to_case[key] = case_id
+
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+
         experiment_name = f"{args.experiment_prefix}-{timestamp}"
 
         print(f"Dataset: {args.dataset_name}")
         print(f"Experiment: {experiment_name}")
-        print(f"Selected cases: {len(saved_results)}")
+        print(f"Cases: {len(saved_results)}")
+
+        print("\nCases to publish:")
 
         for case_id, result in sorted(saved_results.items()):
-            output = published_outputs[case_id]
-            print(
-                f"  - {case_id} "
-                f"(execution: {result['execution_id']})"
-            )
-            print(
-                "      Deterministic evaluation: "
-                + (
-                    "available"
-                    if "deterministic_evaluation" in result
-                    else "not supplied"
-                )
-            )
-            print(
-                "      LLM judge: "
-                + (
-                    str(
-                        result["llm_judge_evaluation"].get(
-                            "overall_score", "available"
-                        )
-                    )
-                    if "llm_judge_evaluation" in result
-                    else "not supplied"
-                )
-            )
-            print(
-                f"      Duration: {output.get('duration_seconds')}"
-            )
-            print(
-                f"      Tool calls: "
-                f"{output['tool_call_counts']['total']}"
-            )
-            print(f"      Token usage: {output.get('token_usage')}")
+            execution = result["execution"]
 
-        print("\nDevOps agent execution: disabled")
-        print("Deterministic evaluator execution: disabled")
+            available_metrics = list(get_execution_metrics(execution))
+
+            if "deterministic_evaluation" in result:
+                available_metrics.extend(
+                    get_deterministic_metrics(result["deterministic_evaluation"])
+                )
+
+            if "llm_judge_evaluation" in result:
+                available_metrics.extend(
+                    get_judge_metrics(result["llm_judge_evaluation"])
+                )
+
+            print(
+                f"  - {case_id}: "
+                f"execution={result['execution_id']}, "
+                f"metrics={len(available_metrics)}"
+            )
+
+        print("\nDataset mapping:")
+        print("  Inputs: original Alertmanager payload")
+        print("  Reference Outputs: incidents.jsonl reference")
+        print("  Outputs: saved coordinator report and evidence")
+
+        print("\nAgent execution: disabled")
+        print("Deterministic evaluation: disabled")
         print("LLM judge inference: disabled")
-        print("Original saved result files: unchanged")
+        print("Historical metrics: read from saved JSON files")
+        print("Token metric scale: thousands of tokens")
+        print("Exact token counts: preserved in experiment outputs")
 
         if args.dry_run:
             print("\nDry run successful. Nothing was published.")
@@ -666,39 +735,51 @@ def main() -> None:
         configure_langsmith()
         client = Client()
 
-        examples = ensure_dataset_and_examples(
-            client,
-            args.dataset_name,
-            {
-                case_id: incident_cases[case_id]
-                for case_id in saved_results
-            },
+        dataset = ensure_dataset_and_examples(
+            client=client,
+            dataset_name=args.dataset_name,
+            incident_cases=selected_cases,
         )
 
-        results_by_case = published_outputs
+        # Important: re-fetch typed Example objects from LangSmith.
+        # Do not pass create_example/update_example response dictionaries
+        # directly into client.evaluate().
+        examples = load_langsmith_examples(
+            client=client,
+            dataset_id=dataset.id,
+            expected_case_ids=set(selected_cases),
+        )
+
+        outputs_by_case = {
+            case_id: build_experiment_output(case_id, result)
+            for case_id, result in saved_results.items()
+        }
 
         def saved_execution_target(inputs: dict) -> dict:
-            case_id = inputs.get("case_id")
+            case_id = payload_to_case.get(canonical_json(inputs))
 
-            if case_id not in results_by_case:
-                raise ValueError(
-                    f"No saved execution output for case {case_id}."
-                )
+            if case_id is None:
+                raise ValueError("Experiment input does not match a saved case.")
 
-            return results_by_case[case_id]
+            return outputs_by_case[case_id]
+
+        evaluator = build_saved_metrics_evaluator(
+            saved_results,
+            payload_to_case,
+        )
 
         results = client.evaluate(
             saved_execution_target,
             data=examples,
-            evaluators=evaluators,
+            evaluators=[evaluator],
             experiment_prefix=experiment_name,
             description=(
-                "Publication of previously saved DevOps Assistant "
-                "executions and evaluations. No live agent execution, "
-                "deterministic evaluation, or LLM judge inference."
+                "DevOps Assistant investigation results published "
+                "from saved execution and evaluation JSON files. "
+                "No agent execution or evaluator inference was performed."
             ),
             metadata={
-                "source": "saved_results",
+                "source": "saved_evaluation_results",
                 "case_ids": sorted(saved_results),
                 "execution_ids": {
                     case_id: result["execution_id"]
@@ -713,8 +794,10 @@ def main() -> None:
         print(f"Experiment: {results.experiment_name}")
         print(f"Dataset: {args.dataset_name}")
         print(f"Published cases: {len(saved_results)}")
+        print("Dataset inputs and reference outputs: corrected.")
+        print("Historical metrics: published from saved results.")
 
-    except (PublishError, RuntimeError, ValueError) as exc:
+    except Exception as exc:
         raise SystemExit(f"Publication failed: {exc}") from exc
 
 

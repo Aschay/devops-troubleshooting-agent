@@ -1,4 +1,3 @@
-
 """Validate and sanitize investigation output before persistence."""
 
 from __future__ import annotations
@@ -10,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from devops_agent.core.config import settings
 from devops_agent.security.patterns import SENSITIVE_FIELD_NAMES
-
 
 REDACTED = "[REDACTED]"
 
@@ -31,17 +29,13 @@ class SpecialistFailure(StrictModel):
 
 class Evidence(StrictModel):
     tool_results: list[ToolResult] = Field(max_length=500)
-    specialist_failures: dict[str, SpecialistFailure] = Field(
-        default_factory=dict
-    )
+    specialist_failures: dict[str, SpecialistFailure] = Field(default_factory=dict)
 
 
 class InvestigationOutput(StrictModel):
     report: str = Field(min_length=1, max_length=100_000)
     evidence: Evidence
-    specialist_failures: dict[str, SpecialistFailure] = Field(
-        default_factory=dict
-    )
+    specialist_failures: dict[str, SpecialistFailure] = Field(default_factory=dict)
 
 
 class InvestigationSanitizationError(RuntimeError):
@@ -55,8 +49,7 @@ def _normalize_text(value: str) -> str:
     return "".join(
         char
         for char in value
-        if char in "\n\r\t"
-        or not unicodedata.category(char).startswith("C")
+        if char in "\n\r\t" or not unicodedata.category(char).startswith("C")
     )
 
 
@@ -73,8 +66,7 @@ def _normalize_value(value: Any) -> Any:
 
     if isinstance(value, dict):
         return {
-            _normalize_value(key): _normalize_value(item)
-            for key, item in value.items()
+            _normalize_value(key): _normalize_value(item) for key, item in value.items()
         }
 
     return value
@@ -87,16 +79,13 @@ def _is_sensitive_field(key: Any) -> bool:
 
     normalized = key.lower().replace("-", "_")
 
-    return (
-        normalized in SENSITIVE_FIELD_NAMES
-        or normalized.endswith(
-            (
-                "_token",
-                "_secret",
-                "_password",
-                "_private_key",
-                "_access_key",
-            )
+    return normalized in SENSITIVE_FIELD_NAMES or normalized.endswith(
+        (
+            "_token",
+            "_secret",
+            "_password",
+            "_private_key",
+            "_access_key",
         )
     )
 
@@ -132,10 +121,7 @@ def _scan_value(value: Any) -> Any:
         sanitized = {}
 
         for key, item in value.items():
-            if (
-                settings.security_scanning_enabled
-                and _is_sensitive_field(key)
-            ):
+            if settings.security_scanning_enabled and _is_sensitive_field(key):
                 sanitized[key] = REDACTED
             else:
                 sanitized[key] = _scan_value(item)
@@ -173,16 +159,16 @@ def sanitize_investigation_output(
         sanitized_specialist_failures
     """
     if not isinstance(report, str):
-        raise ValueError("Investigation report must be a string.")
+        raise TypeError("Investigation report must be a string.")
 
     if not isinstance(evidence, dict):
-        raise ValueError("Investigation evidence must be a dictionary.")
+        raise TypeError("Investigation evidence must be a dictionary.")
 
     if specialist_failures is None:
         specialist_failures = {}
 
     if not isinstance(specialist_failures, dict):
-        raise ValueError("Specialist failures must be a dictionary.")
+        raise TypeError("Specialist failures must be a dictionary.")
 
     normalized_report = _normalize_text(report)
     normalized_evidence = _normalize_value(evidence)
@@ -225,9 +211,7 @@ def sanitize_investigation_output(
     ]
 
     # Scan specialist failure messages once and reuse the results.
-    sanitized_failures = _sanitize_failures(
-        validated.specialist_failures
-    )
+    sanitized_failures = _sanitize_failures(validated.specialist_failures)
 
     sanitized_evidence = {
         "tool_results": sanitized_tool_results,
@@ -265,7 +249,7 @@ def validate_and_sanitize_failure(
         specialist_failures = {}
 
     if not isinstance(specialist_failures, dict):
-        raise ValueError("Specialist failures must be a dictionary.")
+        raise TypeError("Specialist failures must be a dictionary.")
 
     normalized_error = _normalize_text(error)
     normalized_failures = _normalize_value(specialist_failures)

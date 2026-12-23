@@ -1,4 +1,3 @@
-
 """LLM Guard input scanning."""
 
 from __future__ import annotations
@@ -71,7 +70,8 @@ def _redact_json_value(value: Any) -> tuple[Any, bool]:
                 continue
 
             if normalized_key in SENSITIVE_FIELD_NAMES or (
-                normalized_key.replace("_", "") in {
+                normalized_key.replace("_", "")
+                in {
                     "clientkeydata",
                     "clientcertificatedata",
                     "secretaccesskey",
@@ -133,9 +133,7 @@ def _redact_json_text(text: str, source: str) -> str:
             "Structural JSON redaction failed for %s",
             source,
         )
-        raise InputScanError(
-            "Structural JSON redaction failed."
-        ) from exc
+        raise InputScanError("Structural JSON redaction failed.") from exc
 
 
 def scan_input_text(text: str, source: str = "input") -> str:
@@ -168,19 +166,14 @@ def scan_input_text(text: str, source: str = "input") -> str:
                 scanner_name,
                 source,
             )
-            raise InputScanError(
-                f"{scanner_name} scanning failed."
-            ) from exc
+            raise InputScanError(f"{scanner_name} scanning failed.") from exc
 
         if not isinstance(sanitized, str):
-            raise InputScanError(
-                f"{scanner_name} returned an invalid result."
-            )
+            raise InputScanError(f"{scanner_name} returned an invalid result.")
 
         if not is_valid:
             logger.warning(
-                "%s detected sensitive content in %s "
-                "(risk_score=%s)",
+                "%s detected sensitive content in %s (risk_score=%s)",
                 scanner_name,
                 source,
                 risk_score,

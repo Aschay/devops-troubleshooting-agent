@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 import logging
@@ -10,20 +9,19 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
-from devops_agent.agent.subagents.prometheus_agent import (
-    create_prometheus_agent,
+from devops_agent.agent.subagents.kubernetes_agent import (
+    create_kubernetes_agent,
 )
 from devops_agent.agent.subagents.loki_agent import (
     create_loki_agent,
 )
-from devops_agent.agent.subagents.kubernetes_agent import (
-    create_kubernetes_agent,
+from devops_agent.agent.subagents.prometheus_agent import (
+    create_prometheus_agent,
 )
 from devops_agent.agent.tools.tool_result_security import (
     SecretsRedactionMiddleware,
 )
 from devops_agent.core.llm import get_llm
-
 
 logger = logging.getLogger(__name__)
 
@@ -147,13 +145,9 @@ async def get_agent(name: str, factory):
 class CoordinatorState(AgentState):
     """Checkpointed state for specialist execution and alert context."""
 
-    failed_specialists: NotRequired[
-        Annotated[list[str], operator.add]
-    ]
+    failed_specialists: NotRequired[Annotated[list[str], operator.add]]
 
-    specialist_failures: NotRequired[
-        Annotated[list[dict[str, str]], operator.add]
-    ]
+    specialist_failures: NotRequired[Annotated[list[dict[str, str]], operator.add]]
 
     alert_context: NotRequired[dict[str, dict[str, Any]]]
 
@@ -167,8 +161,7 @@ def _extract_agent_response(response: dict) -> str:
         return "\n".join(
             block["text"]
             for block in content
-            if isinstance(block, dict)
-            and block.get("type") == "text"
+            if isinstance(block, dict) and block.get("type") == "text"
         )
 
     return str(content)
@@ -208,10 +201,7 @@ def _failure_result(
     specialist: str,
     error_type: str,
     runtime: ToolRuntime[None, CoordinatorState],
-    message: str = (
-        "Specialist execution failed. "
-        "See application logs for details."
-    ),
+    message: str = ("Specialist execution failed. See application logs for details."),
 ) -> Command:
     """Record a specialist failure in checkpointed graph state."""
 

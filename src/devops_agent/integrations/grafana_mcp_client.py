@@ -1,10 +1,8 @@
-
 from fastmcp import Client
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
 
 from devops_agent.core.config import settings
-
 
 PROMETHEUS_TOOL_NAMES = {
     "query_prometheus",

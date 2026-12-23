@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -78,22 +77,15 @@ def build_judge_input(
         "unavailable_evidence",
     )
 
-    missing = [
-        field for field in required_fields
-        if field not in execution
-    ]
+    missing = [field for field in required_fields if field not in execution]
 
     if missing:
-        raise JudgeInputError(
-            f"Missing execution fields: {', '.join(missing)}"
-        )
+        raise JudgeInputError(f"Missing execution fields: {', '.join(missing)}")
 
     report = execution["coordinator_report"]
 
     if not isinstance(report, str) or not report.strip():
-        raise JudgeInputError(
-            "coordinator_report must be a non-empty string."
-        )
+        raise JudgeInputError("coordinator_report must be a non-empty string.")
 
     investigation = {
         "coordinator_report": report,
@@ -130,9 +122,7 @@ def build_judge_input(
     try:
         json.dumps(result, allow_nan=False)
     except (TypeError, ValueError) as exc:
-        raise JudgeInputError(
-            f"Judge input contains invalid JSON data: {exc}"
-        ) from exc
+        raise JudgeInputError(f"Judge input contains invalid JSON data: {exc}") from exc
 
     return result
 
@@ -150,9 +140,9 @@ def calculate_weighted_score(scores: JudgeScore) -> float:
 
     return round(
         sum(
-            getattr(scores, dimension) * weight
-            for dimension, weight in weights.items()
-        ) / 100,
+            getattr(scores, dimension) * weight for dimension, weight in weights.items()
+        )
+        / 100,
         2,
     )
 
@@ -171,9 +161,7 @@ async def evaluate_investigation_quality(
 
     judge_input = build_judge_input(case, execution)
 
-    structured_model = judge_model.with_structured_output(
-        JudgeEvaluation
-    )
+    structured_model = judge_model.with_structured_output(JudgeEvaluation)
 
     messages = [
         SystemMessage(content=JUDGE_SYSTEM_PROMPT),
@@ -198,8 +186,6 @@ async def evaluate_investigation_quality(
     result = evaluation.model_dump()
 
     result["case_id"] = case["case_id"]
-    result["overall_score"] = calculate_weighted_score(
-        evaluation.scores
-    )
+    result["overall_score"] = calculate_weighted_score(evaluation.scores)
 
     return result

@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import (
 
 from devops_agent.core.config import settings
 
-
 engine = create_async_engine(
     settings.postgres_database_url,
     pool_pre_ping=True,

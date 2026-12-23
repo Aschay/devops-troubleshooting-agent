@@ -1,4 +1,3 @@
-
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -8,7 +7,6 @@ from devops_agent.api.alerts import (
     verify_alertmanager_token,
 )
 from devops_agent.core.config import settings
-
 
 # ------------------------------------------------------------------
 # Alertmanager webhook payload validation
@@ -43,23 +41,17 @@ def test_valid_webhook_payload_is_accepted():
 
 def test_missing_status_is_rejected():
     with pytest.raises(ValidationError):
-        AlertmanagerWebhook.model_validate(
-            {"alerts": []}
-        )
+        AlertmanagerWebhook.model_validate({"alerts": []})
 
 
 def test_alerts_default_to_empty_list():
-    webhook = AlertmanagerWebhook.model_validate(
-        {"status": "firing"}
-    )
+    webhook = AlertmanagerWebhook.model_validate({"status": "firing"})
 
     assert webhook.alerts == []
 
 
 def test_common_labels_and_annotations_default_to_empty_dicts():
-    webhook = AlertmanagerWebhook.model_validate(
-        {"status": "firing"}
-    )
+    webhook = AlertmanagerWebhook.model_validate({"status": "firing"})
 
     assert webhook.common_labels == {}
     assert webhook.common_annotations == {}
@@ -77,9 +69,7 @@ def test_alertmanager_field_aliases_are_supported():
 
     assert webhook.group_key == "group-1"
     assert webhook.common_labels == {"severity": "critical"}
-    assert webhook.common_annotations == {
-        "summary": "Pod unavailable"
-    }
+    assert webhook.common_annotations == {"summary": "Pod unavailable"}
 
 
 def test_python_field_names_are_also_supported():
@@ -131,9 +121,7 @@ async def test_valid_bearer_token_is_accepted(monkeypatch):
         "test-secret-token",
     )
 
-    await verify_alertmanager_token(
-        authorization="Bearer test-secret-token"
-    )
+    await verify_alertmanager_token(authorization="Bearer test-secret-token")
 
 
 @pytest.mark.asyncio
@@ -144,9 +132,7 @@ async def test_bearer_scheme_is_case_insensitive(monkeypatch):
         "test-secret-token",
     )
 
-    await verify_alertmanager_token(
-        authorization="bearer test-secret-token"
-    )
+    await verify_alertmanager_token(authorization="bearer test-secret-token")
 
 
 @pytest.mark.parametrize(

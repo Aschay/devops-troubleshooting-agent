@@ -1,5 +1,3 @@
-
-
 JUDGE_SYSTEM_PROMPT = """
 You are an independent evaluator of DevOps incident investigations.
 
@@ -54,7 +52,6 @@ Rules:
 
 Return scores and findings using the requested structured schema.
 """
-
 
 
 SCORING_RUBRIC = {

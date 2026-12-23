@@ -1,5 +1,4 @@
-
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -72,13 +71,13 @@ def mock_repository(monkeypatch):
 def test_parse_valid_timestamp():
     result = parse_alert_starts_at("2026-12-16T10:00:00Z")
 
-    assert result == datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 
 
 def test_parse_timestamp_with_offset():
     result = parse_alert_starts_at("2026-12-16T11:00:00+01:00")
 
-    assert result == datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -110,9 +109,7 @@ async def test_new_firing_alert_creates_incident(
     fingerprint = "test-fingerprint"
 
     mock_repository.get_alert_association.return_value = None
-    mock_repository.create_incident.return_value = SimpleNamespace(
-        id=incident_id
-    )
+    mock_repository.create_incident.return_value = SimpleNamespace(id=incident_id)
 
     alerts = [
         {
@@ -130,14 +127,12 @@ async def test_new_firing_alert_creates_incident(
     mock_repository.create_incident.assert_awaited_once()
     mock_repository.create_alert_association.assert_called_once()
 
-    association_kwargs = (
-        mock_repository.create_alert_association.call_args.kwargs
-    )
+    association_kwargs = mock_repository.create_alert_association.call_args.kwargs
 
     assert association_kwargs["fingerprint"] == fingerprint
     assert association_kwargs["incident_id"] == incident_id
     assert association_kwargs["starts_at"] == datetime(
-        2026, 12, 16, 10, 0, tzinfo=timezone.utc
+        2026, 12, 16, 10, 0, tzinfo=UTC
     )
 
 
@@ -327,19 +322,21 @@ async def test_firing_after_resolution_creates_new_incident(
         investigation_status="pending",
     )
 
-    new_starts_at = datetime(
-        2026, 12, 18, 10, 0, tzinfo=timezone.utc
-    )
+    new_starts_at = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 
     mock_repository.get_alert_association.return_value = association
     mock_repository.get_incident.return_value = resolved_incident
     mock_repository.create_incident.return_value = new_incident
 
-    result = await service.process_alert_events([{
-        "fingerprint": fingerprint,
-        "status": "firing",
-        "startsAt": "2026-12-18T10:00:00Z",
-    }])
+    result = await service.process_alert_events(
+        [
+            {
+                "fingerprint": fingerprint,
+                "status": "firing",
+                "startsAt": "2026-12-18T10:00:00Z",
+            }
+        ]
+    )
 
     assert result == {fingerprint: new_incident_id}
 

@@ -1,4 +1,3 @@
-
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -66,8 +65,7 @@ def test_build_messages_respects_telegram_utf16_length_limit():
 
     assert len(messages) > 1
     assert all(
-        telegram_module._telegram_length(message)
-        <= telegram_module.MAX_MESSAGE_LENGTH
+        telegram_module._telegram_length(message) <= telegram_module.MAX_MESSAGE_LENGTH
         for message in messages
     )
 
@@ -116,8 +114,6 @@ async def test_send_alert_report_propagates_non_html_telegram_errors(
     telegram_delivery.send_message.side_effect = BadRequest("Chat not found")
 
     with pytest.raises(BadRequest, match="Chat not found"):
-        await telegram_module.send_alert_report(
-            report="Investigation completed."
-        )
+        await telegram_module.send_alert_report(report="Investigation completed.")
 
     telegram_delivery.send_message.assert_awaited_once()

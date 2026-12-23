@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -7,7 +6,6 @@ import pytest
 
 from devops_agent.security.input_scanner import scan_input_text
 from devops_agent.security.output_scanner import scan_output_text
-
 
 TEST_CASES = [
     pytest.param(
@@ -56,15 +54,17 @@ TEST_CASES = [
         id="private-key",
     ),
     pytest.param(
-        json.dumps({
-            "apiVersion": "v1",
-            "kind": "Secret",
-            "data": {
-                "username": "diagnostic-user",
-                "password": "SuperSecretTestPassword-2026!",
-                "token": "DUMMY-KUBERNETES-TOKEN-2026",
-            },
-        }),
+        json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "data": {
+                    "username": "diagnostic-user",
+                    "password": "SuperSecretTestPassword-2026!",
+                    "token": "DUMMY-KUBERNETES-TOKEN-2026",
+                },
+            }
+        ),
         [
             "SuperSecretTestPassword-2026!",
             "DUMMY-KUBERNETES-TOKEN-2026",

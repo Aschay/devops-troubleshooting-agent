@@ -1,5 +1,4 @@
-
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select
@@ -10,7 +9,6 @@ from devops_agent.database.models import (
     Investigation,
     Notification,
 )
-
 
 MAX_DELIVERY_ATTEMPTS = 3
 
@@ -75,9 +73,7 @@ class NotificationRepository:
         )
 
         if investigation is None or not investigation.report:
-            raise ValueError(
-                "Notification investigation or report is missing."
-            )
+            raise TypeError("Notification investigation or report is missing.")
 
         fingerprints = set(investigation.fingerprints or [])
 
@@ -86,9 +82,7 @@ class NotificationRepository:
         default_status = payload.get("status", "firing")
 
         if not isinstance(original_alerts, list):
-            raise ValueError(
-                "Stored Alertmanager payload contains invalid alerts."
-            )
+            raise TypeError("Stored Alertmanager payload contains invalid alerts.")
 
         alerts = [
             alert
@@ -109,7 +103,7 @@ class NotificationRepository:
         if limit <= 0:
             return []
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         statement = (
             select(Notification)
@@ -151,7 +145,7 @@ class NotificationRepository:
             return False
 
         notification.status = "sent"
-        notification.sent_at = datetime.now(timezone.utc)
+        notification.sent_at = datetime.now(UTC)
         notification.locked_at = None
         notification.last_error = None
 
@@ -180,9 +174,7 @@ class NotificationRepository:
             notification.status = "failed"
         else:
             notification.status = "pending"
-            notification.next_attempt_at = (
-                datetime.now(timezone.utc) + retry_delay
-            )
+            notification.next_attempt_at = datetime.now(UTC) + retry_delay
 
         await self.session.flush()
 
@@ -192,7 +184,7 @@ class NotificationRepository:
         self,
         stale_after: timedelta,
     ) -> int:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         stale_before = now - stale_after
 
         statement = (
@@ -218,9 +210,7 @@ class NotificationRepository:
             else:
                 notification.status = "pending"
                 notification.next_attempt_at = now
-                notification.last_error = (
-                    "Previous delivery attempt was interrupted."
-                )
+                notification.last_error = "Previous delivery attempt was interrupted."
 
         await self.session.flush()
 

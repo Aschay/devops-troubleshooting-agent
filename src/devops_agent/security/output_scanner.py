@@ -1,4 +1,3 @@
-
 """LLM Guard output scanning."""
 
 from __future__ import annotations
@@ -90,7 +89,8 @@ def _redact_json_value(value: Any) -> tuple[Any, bool]:
                 continue
 
             if normalized_key in SENSITIVE_FIELD_NAMES or (
-                normalized_key.replace("_", "") in {
+                normalized_key.replace("_", "")
+                in {
                     "clientkeydata",
                     "clientcertificatedata",
                     "secretaccesskey",
@@ -136,9 +136,7 @@ def _redact_json_text(text: str) -> str:
         if not changed:
             return text
 
-        logger.warning(
-            "Structural JSON redaction detected sensitive output."
-        )
+        logger.warning("Structural JSON redaction detected sensitive output.")
 
         return json.dumps(
             sanitized,
@@ -148,9 +146,7 @@ def _redact_json_text(text: str) -> str:
 
     except Exception as exc:
         logger.exception("Structural JSON redaction failed.")
-        raise OutputScanError(
-            "Structural JSON redaction failed."
-        ) from exc
+        raise OutputScanError("Structural JSON redaction failed.") from exc
 
 
 def scan_output_text(
@@ -181,14 +177,10 @@ def scan_output_text(
         )
     except Exception as exc:
         logger.exception("Output security scanning failed.")
-        raise OutputScanError(
-            "LLM Guard output scanning failed."
-        ) from exc
+        raise OutputScanError("LLM Guard output scanning failed.") from exc
 
     if not isinstance(sanitized, str):
-        raise OutputScanError(
-            "LLM Guard returned an invalid sanitized output."
-        )
+        raise OutputScanError("LLM Guard returned an invalid sanitized output.")
 
     # Invalid scanner results can mean sensitive content was found
     # and successfully redacted. Keep the sanitized result.

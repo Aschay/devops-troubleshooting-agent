@@ -1,8 +1,7 @@
-
 import html
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from telegram import Bot, Update
@@ -195,14 +194,9 @@ def _format_line_bounded(line: str, max_length: int) -> list[str]:
     if _telegram_length(formatted) <= max_length:
         return [formatted]
 
-    logger.warning(
-        "Report line exceeds the Telegram chunk limit; splitting it"
-    )
+    logger.warning("Report line exceeds the Telegram chunk limit; splitting it")
 
-    return [
-        _format_inline(part)
-        for part in _split_text(line, max_length)
-    ]
+    return [_format_inline(part) for part in _split_text(line, max_length)]
 
 
 def _build_alert_metadata(
@@ -241,19 +235,13 @@ def _build_alert_metadata(
             lines.append(f"   • **Severity:** {severity}")
 
         resource = next(
-            (
-                (key, labels[key])
-                for key in resource_keys
-                if labels.get(key)
-            ),
+            ((key, labels[key]) for key in resource_keys if labels.get(key)),
             None,
         )
 
         if resource:
             resource_key, resource_value = resource
-            lines.append(
-                f"   • **Resource:** {resource_key} `{resource_value}`"
-            )
+            lines.append(f"   • **Resource:** {resource_key} `{resource_value}`")
 
         namespace = labels.get("namespace")
         if namespace:
@@ -266,7 +254,7 @@ def _build_alert_metadata(
         started_at = parse_alert_starts_at(alert.get("startsAt"))
 
         if started_at is not None:
-            started_at_utc = started_at.astimezone(timezone.utc)
+            started_at_utc = started_at.astimezone(UTC)
             lines.append(
                 "   • **Started at:** "
                 f"{started_at_utc.strftime('%Y-%m-%d %H:%M:%S UTC')}"
@@ -334,11 +322,9 @@ def _split_markdown_table_row(line: str) -> list[str]:
 
     stripped = line.strip()
 
-    if stripped.startswith("|"):
-        stripped = stripped[1:]
+    stripped = stripped.removeprefix("|")
 
-    if stripped.endswith("|"):
-        stripped = stripped[:-1]
+    stripped = stripped.removesuffix("|")
 
     return [cell.strip() for cell in stripped.split("|")]
 
@@ -348,10 +334,7 @@ def _is_markdown_table_separator(line: str) -> bool:
 
     cells = _split_markdown_table_row(line)
 
-    return bool(cells) and all(
-        re.fullmatch(r":?-{3,}:?", cell)
-        for cell in cells
-    )
+    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
 
 
 def _format_markdown_table(lines: list[str]) -> list[str]:
@@ -376,10 +359,7 @@ def _format_markdown_table(lines: list[str]) -> list[str]:
         ]
 
         if fields:
-            formatted.append(
-                f"• {_format_inline(values[0])}\n"
-                + "\n".join(fields[1:])
-            )
+            formatted.append(f"• {_format_inline(values[0])}\n" + "\n".join(fields[1:]))
 
     return formatted
 
@@ -410,8 +390,7 @@ def _format_code_block(code: str, max_length: int) -> list[str]:
         fragments.append(current)
 
     return [
-        f"<pre>{html.escape(fragment, quote=False)}</pre>"
-        for fragment in fragments
+        f"<pre>{html.escape(fragment, quote=False)}</pre>" for fragment in fragments
     ]
 
 
@@ -454,9 +433,7 @@ def _format_report(report: str, max_block_length: int) -> list[str]:
         if (
             "|" in line
             and index + 1 < len(lines)
-            and _is_markdown_table_separator(
-                lines[index + 1].rstrip("\r\n")
-            )
+            and _is_markdown_table_separator(lines[index + 1].rstrip("\r\n"))
         ):
             table_lines = [line]
             index += 2
@@ -478,9 +455,7 @@ def _format_report(report: str, max_block_length: int) -> list[str]:
             index += 1
             continue
 
-        blocks.extend(
-            _format_line_bounded(line, max_block_length)
-        )
+        blocks.extend(_format_line_bounded(line, max_block_length))
 
         index += 1
 
@@ -499,9 +474,7 @@ def _build_messages(
     if not isinstance(report, str) or not report.strip():
         report = "No report content was provided."
 
-    generated_at = datetime.now(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S UTC"
-    )
+    generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     header = (
         "<b>DevOps Assistant</b>\n"
@@ -513,8 +486,7 @@ def _build_messages(
     )
 
     continuation_header = (
-        "<b>DevOps Assistant</b>\n"
-        "<i>Incident Investigation Report — continued</i>\n\n"
+        "<b>DevOps Assistant</b>\n<i>Incident Investigation Report — continued</i>\n\n"
     )
 
     prefix_length = max(
@@ -530,9 +502,7 @@ def _build_messages(
     metadata_blocks: list[str] = []
 
     for line in _build_alert_metadata(alerts):
-        metadata_blocks.extend(
-            _format_line_bounded(line, content_budget)
-        )
+        metadata_blocks.extend(_format_line_bounded(line, content_budget))
 
     report_blocks = _format_report(report, content_budget)
     blocks = metadata_blocks + report_blocks
@@ -570,17 +540,12 @@ def _build_messages(
         if index == 1:
             prefix = header
         else:
-            prefix = (
-                f"{continuation_header}"
-                f"({index}/{total})\n\n"
-            )
+            prefix = f"{continuation_header}({index}/{total})\n\n"
 
         message = prefix + chunk
 
         if _telegram_length(message) > MAX_MESSAGE_LENGTH:
-            raise ValueError(
-                "Formatted Telegram message exceeds the configured limit"
-            )
+            raise ValueError("Formatted Telegram message exceeds the configured limit")
 
         messages.append(message)
 
@@ -609,10 +574,7 @@ def _is_html_parse_error(error: BadRequest) -> bool:
         "unexpected end tag",
     )
 
-    return any(
-        indicator in message
-        for indicator in parse_error_indicators
-    )
+    return any(indicator in message for indicator in parse_error_indicators)
 
 
 async def start_command(
@@ -655,9 +617,7 @@ async def start_telegram_bot() -> None:
         raise ValueError("TELEGRAM_ALLOWED_USER_ID is required")
 
     telegram_application = (
-        Application.builder()
-        .token(settings.telegram_bot_token)
-        .build()
+        Application.builder().token(settings.telegram_bot_token).build()
     )
 
     only_me = filters.User(user_id=settings.telegram_allowed_user_id)

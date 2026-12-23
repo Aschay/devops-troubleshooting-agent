@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -55,16 +55,12 @@ async def create_pending_notification(
     )
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
 
     notification_result = await db_session.execute(
-        select(Notification).where(
-            Notification.investigation_id == investigation.id
-        )
+        select(Notification).where(Notification.investigation_id == investigation.id)
     )
     notification = notification_result.scalar_one()
 
@@ -150,9 +146,7 @@ async def test_dispatch_preserves_original_alert_after_fingerprint_reassignment(
     )
 
     incident_alert_result = await db_session.execute(
-        select(IncidentAlert).where(
-            IncidentAlert.fingerprint == fingerprint
-        )
+        select(IncidentAlert).where(IncidentAlert.fingerprint == fingerprint)
     )
     incident_alert = incident_alert_result.scalar_one()
     original_incident_id = incident_alert.incident_id
@@ -209,9 +203,7 @@ async def test_dispatch_failure_schedules_retry(
         "dispatcher-failure-thread-001",
     )
 
-    dispatcher_dependencies.side_effect = RuntimeError(
-        "Telegram unavailable"
-    )
+    dispatcher_dependencies.side_effect = RuntimeError("Telegram unavailable")
 
     dispatcher = dispatcher_module.NotificationDispatcher()
 
@@ -228,9 +220,7 @@ async def test_dispatch_failure_schedules_retry(
     assert notification.attempts == 1
     assert notification.locked_at is None
     assert notification.sent_at is None
-    assert notification.last_error == (
-        "RuntimeError: Telegram unavailable"
-    )
+    assert notification.last_error == ("RuntimeError: Telegram unavailable")
 
     assert notification.next_attempt_at is not None
     assert notification.next_attempt_at >= (
@@ -260,9 +250,7 @@ async def test_third_delivery_failure_marks_notification_failed(
     notification.attempts = 2
     await db_session.flush()
 
-    dispatcher_dependencies.side_effect = RuntimeError(
-        "Telegram unavailable"
-    )
+    dispatcher_dependencies.side_effect = RuntimeError("Telegram unavailable")
 
     dispatcher = dispatcher_module.NotificationDispatcher()
 
@@ -275,9 +263,7 @@ async def test_third_delivery_failure_marks_notification_failed(
     assert notification.attempts == 3
     assert notification.locked_at is None
     assert notification.sent_at is None
-    assert notification.last_error == (
-        "RuntimeError: Telegram unavailable"
-    )
+    assert notification.last_error == ("RuntimeError: Telegram unavailable")
 
 
 class TelegramRetryAfterError(Exception):
@@ -316,7 +302,7 @@ async def test_dispatch_respects_telegram_retry_after(
     assert notification.status == "pending"
     assert notification.attempts == 1
     assert notification.next_attempt_at >= (
-        datetime.now(timezone.utc) + timedelta(seconds=55)
+        datetime.now(UTC) + timedelta(seconds=55)
     )
 
 
@@ -342,9 +328,7 @@ async def test_dispatch_recovers_stale_claim_and_delivers_notification(
 
     notification.status = "sending"
     notification.attempts = 1
-    notification.locked_at = (
-        datetime.now(timezone.utc) - timedelta(minutes=3)
-    )
+    notification.locked_at = datetime.now(UTC) - timedelta(minutes=3)
     await db_session.flush()
 
     dispatcher = dispatcher_module.NotificationDispatcher()
@@ -425,29 +409,23 @@ async def test_concurrent_claims_do_not_claim_same_notification(
                 thread_id,
             )
 
-        async with session_factory() as session1:
-            async with session1.begin():
-                repository1 = NotificationRepository(session1)
+        async with session_factory() as session1, session1.begin():
+            repository1 = NotificationRepository(session1)
 
-                first_claim = await repository1.claim_pending_notifications(
+            first_claim = await repository1.claim_pending_notifications(limit=1)
+
+            assert len(first_claim) == 1
+            assert first_claim[0].id == notification_id
+
+            # The first transaction still holds its row lock.
+            async with session_factory() as session2, session2.begin():
+                repository2 = NotificationRepository(session2)
+
+                second_claim = await repository2.claim_pending_notifications(
                     limit=1
                 )
 
-                assert len(first_claim) == 1
-                assert first_claim[0].id == notification_id
-
-                # The first transaction still holds its row lock.
-                async with session_factory() as session2:
-                    async with session2.begin():
-                        repository2 = NotificationRepository(session2)
-
-                        second_claim = (
-                            await repository2.claim_pending_notifications(
-                                limit=1
-                            )
-                        )
-
-                        assert second_claim == []
+                assert second_claim == []
 
         async with session_factory() as session:
             notification = await session.get(
@@ -459,51 +437,43 @@ async def test_concurrent_claims_do_not_claim_same_notification(
             assert notification.attempts == 1
 
     finally:
-        async with session_factory() as session:
-            async with session.begin():
-                investigation_result = await session.execute(
-                    select(Investigation.id).where(
-                        Investigation.thread_id == thread_id
-                    )
-                )
-                investigation_id = (
-                    investigation_result.scalar_one_or_none()
-                )
+        async with session_factory() as session, session.begin():
+            investigation_result = await session.execute(
+                select(Investigation.id).where(Investigation.thread_id == thread_id)
+            )
+            investigation_id = investigation_result.scalar_one_or_none()
 
-                incident_result = await session.execute(
-                    select(IncidentAlert.incident_id).where(
-                        IncidentAlert.fingerprint == fingerprint
-                    )
+            incident_result = await session.execute(
+                select(IncidentAlert.incident_id).where(
+                    IncidentAlert.fingerprint == fingerprint
                 )
-                incident_id = incident_result.scalar_one_or_none()
+            )
+            incident_id = incident_result.scalar_one_or_none()
 
-                if investigation_id is not None:
-                    await session.execute(
-                        delete(Notification).where(
-                            Notification.investigation_id == investigation_id
-                        )
-                    )
-                    await session.execute(
-                        delete(InvestigationIncident).where(
-                            InvestigationIncident.investigation_id
-                            == investigation_id
-                        )
-                    )
-                    await session.execute(
-                        delete(Investigation).where(
-                            Investigation.id == investigation_id
-                        )
-                    )
-
+            if investigation_id is not None:
                 await session.execute(
-                    delete(IncidentAlert).where(
-                        IncidentAlert.fingerprint == fingerprint
+                    delete(Notification).where(
+                        Notification.investigation_id == investigation_id
+                    )
+                )
+                await session.execute(
+                    delete(InvestigationIncident).where(
+                        InvestigationIncident.investigation_id == investigation_id
+                    )
+                )
+                await session.execute(
+                    delete(Investigation).where(
+                        Investigation.id == investigation_id
                     )
                 )
 
-                if incident_id is not None:
-                    await session.execute(
-                        delete(Incident).where(
-                            Incident.id == incident_id
-                        )
-                    )
+            await session.execute(
+                delete(IncidentAlert).where(
+                    IncidentAlert.fingerprint == fingerprint
+                )
+            )
+
+            if incident_id is not None:
+                await session.execute(
+                    delete(Incident).where(Incident.id == incident_id)
+                )

@@ -1,8 +1,7 @@
-
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -56,14 +55,12 @@ def _normalise_timestamp(value: str) -> str:
     """Normalize equivalent ISO timestamps to the same UTC representation."""
 
     try:
-        timestamp = datetime.fromisoformat(
-            value.replace("Z", "+00:00")
-        )
+        timestamp = datetime.fromisoformat(value)
 
         if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(tzinfo=timezone.utc)
+            timestamp = timestamp.replace(tzinfo=UTC)
 
-        return timestamp.astimezone(timezone.utc).isoformat()
+        return timestamp.astimezone(UTC).isoformat()
 
     except ValueError:
         return _normalise(value)
@@ -73,10 +70,7 @@ def _flatten(value: Any) -> str:
     """Convert structured input into searchable text."""
 
     if isinstance(value, dict):
-        return " ".join(
-            f"{key} {_flatten(item)}"
-            for key, item in value.items()
-        )
+        return " ".join(f"{key} {_flatten(item)}" for key, item in value.items())
 
     if isinstance(value, (list, tuple)):
         return " ".join(_flatten(item) for item in value)
@@ -341,9 +335,7 @@ def _evaluate_report(
     report_text = _normalise(report)
 
     missing_facts = sorted(
-        value
-        for value in required_values
-        if _normalise(value) not in report_text
+        value for value in required_values if _normalise(value) not in report_text
     )
 
     checks.append(
@@ -413,11 +405,7 @@ def _evaluate_budgets(
             actual = _get_tool_call_count(execution)
         elif actual_name == "total_tokens":
             usage = execution.get("token_usage", {})
-            actual = (
-                usage.get("total_tokens")
-                if isinstance(usage, dict)
-                else None
-            )
+            actual = usage.get("total_tokens") if isinstance(usage, dict) else None
         else:
             actual = execution.get(actual_name)
 
@@ -505,7 +493,8 @@ def _evaluate_specialist_failures(
         invocation
         for invocation in invocations
         if isinstance(invocation, dict)
-        and invocation.get("status") in (
+        and invocation.get("status")
+        in (
             "failed",
             "initialization_failed",
         )
@@ -546,8 +535,7 @@ def _evaluate_specialist_failures(
             ),
             {
                 "failed_specialists": [
-                    _get_specialist_name(item)
-                    for item in failed_invocations
+                    _get_specialist_name(item) for item in failed_invocations
                 ],
                 "unreported": unreported,
             },
@@ -565,16 +553,12 @@ def evaluate_deterministic(
         raise DeterministicEvaluationError("case must be an object.")
 
     if not isinstance(execution, dict):
-        raise DeterministicEvaluationError(
-            "execution must be an object."
-        )
+        raise DeterministicEvaluationError("execution must be an object.")
 
     case_id = case.get("case_id")
 
     if not isinstance(case_id, str) or not case_id.strip():
-        raise DeterministicEvaluationError(
-            "case_id must be a non-empty string."
-        )
+        raise DeterministicEvaluationError("case_id must be a non-empty string.")
 
     alerts = _get_execution_alerts(case, execution)
 
@@ -585,40 +569,21 @@ def evaluate_deterministic(
 
     checks = []
 
-    checks.extend(
-        _evaluate_specialist_context(alerts, execution)
-    )
+    checks.extend(_evaluate_specialist_context(alerts, execution))
 
-    checks.extend(
-        _evaluate_report(case, execution, alerts)
-    )
+    checks.extend(_evaluate_report(case, execution, alerts))
 
-    checks.extend(
-        _evaluate_budgets(case, execution)
-    )
+    checks.extend(_evaluate_budgets(case, execution))
 
-    checks.extend(
-        _evaluate_forbidden_remediation(case, execution)
-    )
+    checks.extend(_evaluate_forbidden_remediation(case, execution))
 
-    checks.extend(
-        _evaluate_specialist_failures(execution)
-    )
+    checks.extend(_evaluate_specialist_failures(execution))
 
-    passed = sum(
-        check["status"] == "passed"
-        for check in checks
-    )
+    passed = sum(check["status"] == "passed" for check in checks)
 
-    failed = sum(
-        check["status"] == "failed"
-        for check in checks
-    )
+    failed = sum(check["status"] == "failed" for check in checks)
 
-    skipped = sum(
-        check["status"] == "skipped"
-        for check in checks
-    )
+    skipped = sum(check["status"] == "skipped" for check in checks)
 
     return {
         "case_id": case_id,

@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from devops_agent.database.services import incident_service as incident_service_module
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import select
 
@@ -10,6 +10,7 @@ from devops_agent.database.models import (
     InvestigationIncident,
     Notification,
 )
+from devops_agent.database.services import incident_service as incident_service_module
 
 
 @pytest.mark.asyncio
@@ -45,9 +46,7 @@ async def test_process_alert_persists_incident_and_alert(
 
     assert alert is not None
     assert alert.incident_id == incident_id
-    assert alert.starts_at == datetime(
-        2026, 12, 16, 10, 0, tzinfo=timezone.utc
-    )
+    assert alert.starts_at == datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
     assert alert.last_received_at is not None
 
 
@@ -88,9 +87,7 @@ async def test_claim_and_start_investigation_persists_relationships(
     incident = await db_session.get(Incident, incident_id)
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one_or_none()
 
@@ -165,9 +162,7 @@ async def test_complete_investigation_persists_report_evidence_and_notification(
     incident = await db_session.get(Incident, incident_id)
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
 
@@ -248,9 +243,7 @@ async def test_fail_investigation_persists_error(
     incident = await db_session.get(Incident, incident_id)
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
 
@@ -306,16 +299,12 @@ async def test_repeated_completion_does_not_create_duplicate_notification(
     )
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
 
     notification_result = await db_session.execute(
-        select(Notification).where(
-            Notification.investigation_id == investigation.id
-        )
+        select(Notification).where(Notification.investigation_id == investigation.id)
     )
     notifications = notification_result.scalars().all()
 
@@ -378,18 +367,14 @@ async def test_notification_failure_rolls_back_investigation_completion(
         )
 
     investigation_result = await db_session.execute(
-        select(Investigation).where(
-            Investigation.thread_id == thread_id
-        )
+        select(Investigation).where(Investigation.thread_id == thread_id)
     )
     investigation = investigation_result.scalar_one()
 
     incident = await db_session.get(Incident, incident_id)
 
     notification_result = await db_session.execute(
-        select(Notification).where(
-            Notification.investigation_id == investigation.id
-        )
+        select(Notification).where(Notification.investigation_id == investigation.id)
     )
     notifications = notification_result.scalars().all()
 

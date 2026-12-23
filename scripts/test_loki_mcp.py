@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 
@@ -12,10 +11,7 @@ async def main():
     tools = await get_loki_tools()
 
     print(f"\nDiscovered/returned tools: {len(tools)}")
-    print(
-        "\nConfigured Loki datasource UID: "
-        f"{settings.loki_datasource_uid!r}"
-    )
+    print(f"\nConfigured Loki datasource UID: {settings.loki_datasource_uid!r}")
 
     for tool in tools:
         print(f"\nTool: {tool.name}")
@@ -39,12 +35,14 @@ async def main():
 
     print("\n=== Testing list_loki_label_names ===")
     try:
-        result = await tool.ainvoke({
-            "datasourceUid": settings.loki_datasource_uid,
-        })
+        result = await tool.ainvoke(
+            {
+                "datasourceUid": settings.loki_datasource_uid,
+            }
+        )
         print("RESULT:")
         print(result)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"FAILED: {type(exc).__name__}: {exc}")
 
 
