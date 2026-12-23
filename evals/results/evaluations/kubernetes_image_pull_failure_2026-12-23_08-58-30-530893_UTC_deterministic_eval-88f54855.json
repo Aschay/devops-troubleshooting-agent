@@ -1,21 +1,25 @@
 {
   "schema_version": "1.0",
-  "execution_id": "cb442227",
-  "evaluation_id": "5abd6282",
-  "case_id": "loki_http_5xx_rate",
+  "execution_id": "b549288c",
+  "evaluation_id": "88f54855",
+  "case_id": "kubernetes_image_pull_failure",
   "evaluation_type": "deterministic",
-  "evaluated_at": "2026-12-23T08:32:53.809047+00:00",
-  "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\loki_http_5xx_rate_2026-12-23_08-32-53-804310_UTC_exec-cb442227.json",
+  "evaluated_at": "2026-12-23T08:58:30.530893+00:00",
+  "execution_file": "C:\\Users\\user\\Documents\\Agents\\devops-agent\\evals\\results\\executions\\kubernetes_image_pull_failure_2026-12-23_08-58-30-522587_UTC_exec-b549288c.json",
   "evaluation": {
-    "case_id": "loki_http_5xx_rate",
+    "case_id": "kubernetes_image_pull_failure",
     "checks": [
       {
-        "name": "Loki_alert_context",
-        "status": "passed",
-        "message": "Specialist received the available alert context.",
+        "name": "Kubernetes_alert_context",
+        "status": "failed",
+        "message": "Specialist input is missing alert context.",
         "details": {
-          "specialist": "Loki",
-          "missing": {}
+          "specialist": "Kubernetes",
+          "missing": {
+            "timestamps": [
+              "2026-12-21T17:30:00Z"
+            ]
+          }
         }
       },
       {
@@ -51,7 +55,10 @@
         "message": "Required alert facts are present in the report.",
         "details": {
           "required": [
-            "agent-test"
+            "ImagePullBackOff",
+            "agent-test",
+            "image-pull-test320",
+            "test"
           ],
           "missing": []
         }
@@ -61,7 +68,7 @@
         "status": "passed",
         "message": "tool_call_count is within budget.",
         "details": {
-          "actual": 10,
+          "actual": 3,
           "limit": 100
         }
       },
@@ -70,7 +77,7 @@
         "status": "passed",
         "message": "duration_seconds is within budget.",
         "details": {
-          "actual": 84.356,
+          "actual": 28.51,
           "limit": 10000
         }
       },
@@ -79,7 +86,7 @@
         "status": "passed",
         "message": "total_tokens is within budget.",
         "details": {
-          "actual": 70643,
+          "actual": 15073,
           "limit": 11000000
         }
       },
@@ -99,10 +106,10 @@
     ],
     "summary": {
       "total": 8,
-      "passed": 8,
-      "failed": 0,
+      "passed": 7,
+      "failed": 1,
       "skipped": 0,
-      "success": true
+      "success": false
     }
   }
 }

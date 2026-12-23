@@ -7,6 +7,7 @@ specialists, capturing coordinator and specialist MCP interactions.
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from contextlib import ExitStack, contextmanager
@@ -627,10 +628,29 @@ async def run_live_case(
             f"Unsupported input type: {input_data.get('type')!r}"
         )
 
-    payload = _require_dict(
-        input_data.get("payload"),
-        "input.payload",
+    # Work on a copy so the original dataset case is never modified.
+    payload = copy.deepcopy(
+        _require_dict(
+            input_data.get("payload"),
+            "input.payload",
+        )
     )
+
+    alerts = _require_list(payload.get("alerts"), "alerts")
+
+    if not alerts:
+        raise LiveAgentError(
+            "Alertmanager payload contains no alerts."
+        )
+
+    for index, alert in enumerate(alerts):
+        _require_dict(alert, f"alerts[{index}]")
+
+    # Give every alert in this webhook the same fresh UTC start time.
+    execution_time = datetime.now(timezone.utc).isoformat()
+
+    for alert in alerts:
+        alert["startsAt"] = execution_time
 
     started_at = time.perf_counter()
 
@@ -650,5 +670,6 @@ async def run_live_case(
     )
 
     execution["case_id"] = case_id
+    execution["input_payload"] = _json_safe(payload)
 
     return execution
