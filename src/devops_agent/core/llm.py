@@ -4,6 +4,7 @@ from langchain_groq import ChatGroq
 from langchain_nvidia_ai_endpoints import ChatNVIDIA
 from langchain_ollama import ChatOllama
 from langchain_openrouter import ChatOpenRouter
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 from devops_agent.core.config import settings
 
@@ -71,7 +72,13 @@ def get_llm(role: str):
             base_url=settings.ollama_host,
             temperature=0,
         )
-
+        
+    if provider == "gemini":
+        return ChatGoogleGenerativeAI(
+            model=model,
+            api_key=settings.gemini_api_key,
+            temperature=0,
+    )
     raise ValueError(
         f"Unsupported LLM provider '{provider}' for role '{role}'"
     )

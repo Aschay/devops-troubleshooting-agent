@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "execution_id": "7231906c",
+  "evaluation_id": "83fe0817",
+  "case_id": "prometheus_high_cpu_throttling",
+  "evaluated_at": "2026-12-23T10:04:07.949226+00:00",
+  "execution_file": "executions/prometheus_high_cpu_throttling_2026-12-23_09-51-13-502441_UTC_exec-7231906c.json",
+  "llm_judge_evaluation": {
+    "scores": {
+      "root_cause_accuracy": 80,
+      "evidence_and_claim_support": 90,
+      "uncertainty_handling": 85,
+      "investigation_strategy": 80,
+      "remediation_quality_and_safety": 90
+    },
+    "strengths": [
+      "Correctly identified CPU throttling based on Prometheus metrics.",
+      "Used appropriate Prometheus queries to verify throttling.",
+      "Communicated uncertainties about CPU limits and pod spec.",
+      "Recommended safe and relevant remediation steps."
+    ],
+    "weaknesses": [
+      "Did not verify container-level metrics exist for the specific container.",
+      "Did not check CPU usage metrics to correlate with throttling.",
+      "Did not confirm the existence of per-container throttling metrics.",
+      "Repeated some Prometheus queries unnecessarily."
+    ],
+    "unsupported_claims": [
+      "The claim that the container's CPU limit is being reached is not directly supported by evidence."
+    ],
+    "missing_evidence": [
+      "CPU limit value from the pod spec.",
+      "Container-level CPU usage metrics.",
+      "Confirmation of per-container throttling metrics existence."
+    ],
+    "reasoning": "The investigation correctly identified CPU throttling using Prometheus metrics and provided a plausible explanation. However, it made assumptions about the CPU limit without verifying the pod spec. The recommended remediation steps are appropriate but could be strengthened by confirming the actual CPU limit and usage. The investigation strategy was generally effective but could be optimized by avoiding redundant queries and verifying the existence of container-level metrics.",
+    "case_id": "prometheus_high_cpu_throttling",
+    "overall_score": 84.75,
+    "status": "completed"
+  }
+}
