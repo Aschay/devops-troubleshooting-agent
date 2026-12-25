@@ -1,11 +1,10 @@
-
 # DevOps Assistant
 
 **An alert-driven, read-only DevOps investigation system powered by coordinated AI agents.**
 
-DevOps Assistant turns infrastructure alerts into evidence-based investigation reports. It receives Alertmanager notifications, correlates relevant telemetry and Kubernetes state, delegates focused investigations to specialist agents, and delivers the findings through Telegram.
+DevOps Assistant turns infrastructure alerts into evidence-based investigation reports. It receives Alertmanager notifications, investigates relevant metrics, logs and Kubernetes state through specialized AI agents, and delivers its findings through Telegram.
 
-Rather than treating an alert as a diagnosis, DevOps Assistant investigates the underlying evidence before drawing conclusions.
+Instead of treating an alert as a diagnosis, it gathers operational evidence before identifying likely causes, distinguishing confirmed facts from hypotheses and reporting remaining uncertainty.
 
 ## Overview
 
@@ -28,38 +27,110 @@ The system is designed to investigate and explain incidents, not to modify infra
 - **Persistent investigations:** Stores incident and investigation records in PostgreSQL and checkpoints coordinator state through LangGraph.
 - **Recoverable execution:** Uses persisted Alertmanager payloads and LangGraph checkpoints to recover unfinished investigations after application restarts.
 - **Durable notifications:** Records notifications in a transactional outbox and dispatches reports through Telegram with retry handling.
-- **Security controls:** Applies tool-result security middleware and sanitizes investigation reports and evidence before persistence.
+- **Security controls:** Provides input security scanning, scans MCP tool results through Tool Security Middleware, and validates and sanitizes investigation reports and evidence before persistence.
 - **Observability:** Supports optional LangSmith tracing.
 - **Evaluation:** Provides deterministic evaluation checks and an LLM-based investigation-quality judge.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    AM["Alertmanager"] --> API["FastAPI webhook API"]
-    API --> DB[("PostgreSQL")]
-    API --> COORD[" Coordinator"]
+flowchart TB
 
-    COORD <--> CP[("LangGraph Checkpoints")]
+    AM["Alertmanager"]
 
-    COORD --> PA["Prometheus Specialist"]
-    COORD --> LA["Loki Specialist"]
-    COORD --> KA["Kubernetes Specialist"]
+    subgraph APP["DevOps Assistant"]
+        direction TB
 
-    PA --> GMCP["Grafana MCP Server"]
+        API["FastAPI Webhook"]
+
+        subgraph LANGGRAPH["LangGraph Runtime"]
+            direction TB
+
+            INPUT_SEC["Input Security Scanner"]
+            COORD["Coordinator"]
+            TOOL_SEC["Tool Security Middleware"]
+
+            subgraph AGENTS["Specialist Agents"]
+                direction LR
+                PA["Prometheus Agent"]
+                LA["Loki Agent"]
+                KA["Kubernetes Agent"]
+            end
+        end
+
+        SAN["Investigation Sanitization"]
+        REPORT["Investigation Report"]
+        NOTIFY["Notification Delivery"]
+
+        API --> COORD
+        COORD --> PA
+        COORD --> LA
+        COORD --> KA
+        PA --> COORD
+        LA --> COORD
+        KA --> COORD
+        COORD --> SAN
+        SAN --> REPORT
+        REPORT --> NOTIFY
+    end
+
+    subgraph MCP["MCP Servers"]
+        direction TB
+        GMCP["Grafana MCP"]
+        KMCP["Kubernetes MCP"]
+    end
+
+    subgraph DATA["Infrastructure Under Investigation"]
+        direction TB
+        PROM["Prometheus"]
+        LOKI["Loki"]
+        K8S["Kubernetes API"]
+    end
+
+    subgraph LLM["LLM Providers"]
+        MODELS["LLM Models"]
+    end
+
+    subgraph DB["PostgreSQL Database"]
+        direction TB
+        INCIDENTS["Incidents and Investigations"]
+        CHECKPOINTS["LangGraph Checkpoints"]
+        OUTBOX["Notification Outbox"]
+    end
+
+    subgraph NOTIFICATIONS["Notification Channel"]
+        TG["Telegram"]
+    end
+
+    subgraph OBS["Observability & Tracing"]
+        LS["LangSmith"]
+    end
+
+    AM --> API
+
+    PA --> GMCP
     LA --> GMCP
-    GMCP --> PROM["Prometheus"]
-    GMCP --> LOKI["Loki"]
+    GMCP --> PROM
+    GMCP --> LOKI
 
-    KA --> KMCP["Kubernetes MCP Server"]
-    KMCP --> K8S["Kubernetes API"]
+    KA --> KMCP
+    KMCP --> K8S
 
-    COORD --> SAN["Report and Evidence Sanitization"]
-    SAN --> DB
+    GMCP -. "Tool results" .-> TOOL_SEC
+    KMCP -. "Tool results" .-> TOOL_SEC
+    TOOL_SEC -. "Scanned results" .-> AGENTS
+    TOOL_SEC -. "Scanned results" .-> COORD
 
-    DB --> OUTBOX["Notification Outbox"]
-    OUTBOX --> DISPATCH["Notification Dispatcher"]
-    DISPATCH --> TG["Telegram"]
+    INPUT_SEC -.- LANGGRAPH
+
+    COORD --> MODELS
+    LANGGRAPH -.-> CHECKPOINTS
+    LANGGRAPH -.-> LS
+
+    COORD --> INCIDENTS
+    NOTIFY --> OUTBOX
+    OUTBOX --> NOTIFY
+    NOTIFY --> TG
 ```
 
 ### Main components
@@ -72,6 +143,8 @@ flowchart TD
 | LangGraph | Coordinates specialist execution and persists coordinator checkpoints. |
 | Coordinator agent | Determines investigation strategy and produces the final report. |
 | Specialist agents | Investigate metrics, logs and Kubernetes resources. |
+| Tool Security Middleware | Scans MCP tool results before they are returned to agents. |
+| Input Security Scanner | Scans input text for sensitive information. |
 | Grafana MCP | Exposes Prometheus and Loki investigation tools. |
 | Kubernetes MCP | Exposes permitted Kubernetes investigation tools. |
 | Notification dispatcher | Claims pending notifications and delivers reports to Telegram. |
@@ -83,7 +156,7 @@ flowchart TD
 2. **Incident processing:** Alert events are persisted and correlated using their fingerprints. Duplicate or already-resolved events do not automatically create unnecessary investigations.
 3. **Investigation creation:** Eligible firing alerts are associated with an investigation and their original Alertmanager payload is persisted.
 4. **Coordination:** The coordinator assesses the alerts, identifies the originating systems and selects the relevant specialists.
-5. **Evidence collection:** Specialists query their permitted MCP tools and return findings to the coordinator.
+5. **Evidence collection:** Specialists query their permitted MCP tools. Tool Security Middleware scans tool results before they are returned to the agents.
 6. **Report generation:** The coordinator produces an evidence-based report, including root causes, confidence, supporting evidence and unresolved questions.
 7. **Sanitization and persistence:** The report, evidence and specialist failures are validated and sanitized before being persisted.
 8. **Notification delivery:** Investigation completion and notification creation are committed together. The notification dispatcher subsequently delivers the report through Telegram.
@@ -115,7 +188,7 @@ The system may recommend corrective actions or further checks, but it never exec
 | Observability integration | Grafana MCP |
 | Kubernetes integration | Kubernetes MCP |
 | Notifications | python-telegram-bot |
-| Security | LLM Guard and security middleware |
+| Security | LLM Guard, Regex scanning and security middleware |
 | Tracing | LangSmith (optional) |
 | Dependency management | uv |
 | Testing and linting | pytest, Ruff |
@@ -178,6 +251,8 @@ Optional integrations:
 - `SECURITY_SCANNING_ENABLED` for security scanning.
 - `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL` for LLM-based evaluation.
 
+**Security scanning:** `SECURITY_SCANNING_ENABLED` controls optional LLM Guard and Regex scanning for input text, MCP tool results and investigation output. It is disabled by default in application settings; the example environment file enables it.
+
 ## Database setup
 
 Ensure PostgreSQL is running, the application database exists and the configured connection URL is correct.
@@ -212,7 +287,7 @@ Authorization: Bearer <ALERTMANAGER_WEBHOOK_TOKEN>
 
 The endpoint returns HTTP `202 Accepted` after accepting and processing the webhook. Investigation execution continues in the application process.
 
-Each alert must include a valid fingerprint and a timezone-aware `startsAt` timestamp. The top-level and individual alert statuses must be `firing` or `resolved`.
+Each alert must include a valid fingerprint and a timezone-aware `startsAt` timestamp. The top-level webhook status must be `firing` or `resolved`. An individual alert status may be omitted, in which case the top-level status applies.
 
 ## Testing
 
@@ -317,8 +392,9 @@ The LLM judge requires `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL`. Offline eval
 │   ├── core/                  # Settings and LLM configuration
 │   ├── database/              # Models, repositories and services
 │   ├── integrations/          # MCP clients and Telegram
-│   ├── security/              # Input and output scanning
-│   └── services/              # Sanitization and notification dispatch
+│   ├── security/              # Input and output security scanning
+│   ├── services/              # Sanitization and notification dispatch
+│   └── targets/               # Live investigation execution targets
 ├── tests/
 │   ├── agent/
 │   ├── e2e/
