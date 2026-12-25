@@ -396,15 +396,15 @@ The LLM judge requires `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL`. Offline eval
 │   ├── services/              # Sanitization and notification dispatch
 │   └── targets/               # Live investigation execution targets
 ├── tests/
-│   ├── agent/
-│   ├── e2e/
-│   ├── evaluation/
-│   ├── integration/
-│   └── unit/
-├── .env.example
-├── alembic.ini
-├── pyproject.toml
-└── uv.lock
+│   ├── agent/                 # Coordinator and specialist agent tests
+│   ├── e2e/                   # End-to-end application workflow tests
+│   ├── evaluation/            # Evaluation framework and evaluator tests
+│   ├── integration/           # Database, MCP and external service integration tests
+│   └── unit/                  # Isolated unit tests
+├── .env.example               # Example environment configuration
+├── alembic.ini                # Alembic configuration
+├── pyproject.toml             # Project metadata and dependencies
+└── uv.lock                    # Locked dependency versions
 ```
 
 ## Current operating considerations
