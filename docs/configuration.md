@@ -12,8 +12,8 @@ Do not commit populated secret values.
 
 | Environment variable | Default | Notes |
 |---|---|---|
-| `DEBUG` | `true` | Application setting. |
-| `ENVIRONMENT` | `development` | Application environment label. |
+| `DEBUG` | `true` | Declared application setting. It is not currently used to control runtime behavior. |
+| `ENVIRONMENT` | `development` | Declared application environment label. It is not currently used to select runtime behavior. |
 | `RELOAD` | `true` | Passed to the Uvicorn entry point when using `devops-agent`/`main()`. When invoking Uvicorn directly, the command-line `--reload` flag controls reload behavior. |
 
 `LOG_LEVEL` appears in `.env.example` but is not a field in the current `Settings` class. Because extra settings are ignored, setting `LOG_LEVEL` does not configure application logging through this settings model.
@@ -56,9 +56,9 @@ Only configure credentials for providers selected by the roles you use. The prov
 | Environment variable | Default | Required / use |
 |---|---|---|
 | `POSTGRES_DATABASE_URL` | None | Required SQLAlchemy connection URL for application persistence. |
-| `PROMETHEUS_URL` | `http://localhost:9090` | Declared infrastructure setting. Prometheus specialist tools are obtained through Grafana MCP in the current integration. |
-| `LOKI_URL` | `http://localhost:3100` | Declared infrastructure setting. Loki specialist tools are obtained through Grafana MCP in the current integration. |
-| `KUBERNETES_CONTEXT` | None | Optional declared Kubernetes context setting. The current Kubernetes MCP client connects using `KUBERNETES_MCP_URL`. |
+| `PROMETHEUS_URL` | `http://localhost:9090` | Declared infrastructure setting. Prometheus specialist tools are obtained through Grafana MCP in the current integration; this URL is not used by that integration. |
+| `LOKI_URL` | `http://localhost:3100` | Declared infrastructure setting. Loki specialist tools are obtained through Grafana MCP in the current integration; this URL is not used by that integration. |
+| `KUBERNETES_CONTEXT` | None | Optional declared Kubernetes context setting. The current Kubernetes MCP client connects using `KUBERNETES_MCP_URL`; this setting is not used by that client. |
 
 ### Grafana MCP
 
@@ -91,9 +91,11 @@ The same secret must be configured on Alertmanager's webhook client. See [Alertm
 
 | Environment variable | Default in `Settings` | Notes |
 |---|---:|---|
-| `SECURITY_SCANNING_ENABLED` | `false` | Enables tool-result input scanning and output scanning/redaction. |
+| `SECURITY_SCANNING_ENABLED` | `false` | Enables tool-result secret scanning and output scanning/redaction. |
 
 The checked-in `.env.example` sets this value to `true`, so an environment copied from that file will enable scanning unless overridden. The application default when no value is supplied is `false`.
+
+Tool-result scanning applies to MCP and specialist `ToolMessage` results. It does not scan the incoming Alertmanager webhook payload or coordinator-to-specialist prompts. Output scanning is conditional on this setting; output structure validation and sanitization remain part of normal report processing.
 
 See [Security model](security-model.md) for the exact scanning paths and limitations.
 

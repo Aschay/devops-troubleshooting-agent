@@ -21,11 +21,13 @@ See [Configuration](configuration.md) for settings and [Security model](security
 
 ## 3. Start the application
 
-From the project root:
+From the project root, start the application for local development:
 
 ```bash
 uv run uvicorn devops_agent.main:app --host 0.0.0.0 --port 8888 --reload
 ```
+
+`--reload` enables automatic code reloading and is intended for development, not as a production process-management configuration.
 
 The application lifespan performs these operations before it begins serving requests:
 
@@ -39,6 +41,8 @@ The application lifespan performs these operations before it begins serving requ
 Specialists are initialized lazily when first invoked. MCP connectivity may therefore first become visible when a corresponding specialist is needed, rather than when the coordinator is created.
 
 Startup recovery runs before the lifespan yields. A backlog of unfinished investigations or a slow dependency can delay the application from accepting requests. Do not interpret a process that has started but has not completed lifespan initialization as ready to accept webhooks.
+
+The application also exposes `GET /health`, which returns `{"status":"healthy"}`. This is a basic liveness endpoint; it does not verify PostgreSQL, MCP, LLM provider or Telegram availability and must not be treated as a readiness check.
 
 ## 4. Stop the application
 

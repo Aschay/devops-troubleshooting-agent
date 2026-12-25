@@ -27,14 +27,13 @@ The system is designed to investigate and explain incidents, not to modify infra
 - **Persistent investigations:** Stores incident and investigation records in PostgreSQL and checkpoints coordinator state through LangGraph.
 - **Recoverable execution:** Uses persisted Alertmanager payloads and LangGraph checkpoints to recover unfinished investigations after application restarts.
 - **Durable notifications:** Records notifications in a transactional outbox and dispatches reports through Telegram with retry handling.
-- **Security controls:** Provides input security scanning, scans MCP tool results through Tool Security Middleware, and validates and sanitizes investigation reports and evidence before persistence.
+- **Security controls:** Scans MCP tool results through Tool Security Middleware when security scanning is enabled, and validates and sanitizes investigation reports and evidence before persistence.
 - **Observability:** Supports optional LangSmith tracing.
 - **Evaluation:** Provides deterministic evaluation checks and an LLM-based investigation-quality judge.
 
 ## Architecture
 
 ```mermaid
-
 flowchart TB
 
     AM["Alertmanager"]
@@ -132,7 +131,6 @@ flowchart TB
     NOTIFY --> OUTBOX
     OUTBOX --> NOTIFY
     NOTIFY --> TG
-
 ```
 
 ### Main components
@@ -145,8 +143,9 @@ flowchart TB
 | LangGraph | Coordinates specialist execution and persists coordinator checkpoints. |
 | Coordinator agent | Determines investigation strategy and produces the final report. |
 | Specialist agents | Investigate metrics, logs and Kubernetes resources. |
-| Tool Security Middleware | Scans MCP tool results before they are returned to agents. |
-| Input Security Scanner | Scans input text for sensitive information. |
+| Tool Security Middleware | Scans MCP tool results and specialist tool results before they are returned to the relevant agents. |
+| Output Sanitizer | Normalizes and validates investigation reports, evidence and specialist failures. |
+| Output Scanner | Performs optional sensitive-data scanning on investigation output. |
 | Grafana MCP | Exposes Prometheus and Loki investigation tools. |
 | Kubernetes MCP | Exposes permitted Kubernetes investigation tools. |
 | Notification dispatcher | Claims pending notifications and delivers reports to Telegram. |
@@ -158,9 +157,9 @@ flowchart TB
 2. **Incident processing:** Alert events are persisted and correlated using their fingerprints. Duplicate or already-resolved events do not automatically create unnecessary investigations.
 3. **Investigation creation:** Eligible firing alerts are associated with an investigation and their original Alertmanager payload is persisted.
 4. **Coordination:** The coordinator assesses the alerts, identifies the originating systems and selects the relevant specialists.
-5. **Evidence collection:** Specialists query their permitted MCP tools. Tool Security Middleware scans tool results before they are returned to the agents.
+5. **Evidence collection:** Specialists query their permitted MCP tools. Tool Security Middleware scans tool results before they are returned to the agents, when security scanning is enabled.
 6. **Report generation:** The coordinator produces an evidence-based report, including root causes, confidence, supporting evidence and unresolved questions.
-7. **Sanitization and persistence:** The report, evidence and specialist failures are validated and sanitized before being persisted.
+7. **Sanitization and persistence:** The report, evidence and specialist failures are validated and sanitized before being persisted. Optional output scanning is controlled by the security-scanning setting.
 8. **Notification delivery:** Investigation completion and notification creation are committed together. The notification dispatcher subsequently delivers the report through Telegram.
 
 ## Investigation principles and boundaries
@@ -253,7 +252,7 @@ Optional integrations:
 - `SECURITY_SCANNING_ENABLED` for security scanning.
 - `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL` for LLM-based evaluation.
 
-**Security scanning:** `SECURITY_SCANNING_ENABLED` controls optional LLM Guard and Regex scanning for input text, MCP tool results and investigation output. It is disabled by default in application settings; the example environment file enables it.
+**Security scanning:** `SECURITY_SCANNING_ENABLED` controls optional scanning of MCP tool results and investigation output using LLM Guard and Regex-based scanners. Tool-result scanning applies to returned tool messages; it does not scan the incoming Alertmanager webhook payload or coordinator-to-specialist prompts. The setting defaults to `false` in application settings; the example environment file enables it.
 
 ## Database setup
 
@@ -269,7 +268,7 @@ The application uses LangGraph's PostgreSQL checkpointer for coordinator state. 
 
 ## Running the application
 
-Start the FastAPI application:
+For local development, start the FastAPI application with automatic reload:
 
 ```bash
 uv run uvicorn devops_agent.main:app --host 0.0.0.0 --port 8888 --reload
@@ -416,4 +415,4 @@ Detailed technical documentation is available in the [`docs/`](docs/) directory.
 | [Evaluation](docs/evaluation.md) | Evaluation datasets, execution modes, evaluators and results. |
 | [Configuration](docs/configuration.md) | Application environment variables and configuration reference. |
 | [Contributing](CONTRIBUTING.md) | Development setup, testing and contribution guidelines. |
-| [Architecture Decision Records](docs/decisions/) | Records of significant architecture decisions.
+| [Architecture Decision Records](docs/decisions/) | Records of significant architecture decisions. |

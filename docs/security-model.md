@@ -45,11 +45,13 @@ The Grafana MCP client filters discovered tools against explicit Prometheus and 
 
 These allowlists constrain the tools exposed by the application. They do not replace server-side authorization, Kubernetes RBAC, network restrictions or least-privilege credentials on the MCP servers.
 
-### 3.5 Tool-result scanning
+### 3.5 Tool-result secret scanning
 
 `SecretsRedactionMiddleware` wraps agent tool calls. When security scanning is enabled and the returned value is a `ToolMessage`, the middleware serializes structured content to text and passes it through `scan_input_text` before returning it to the model.
 
-The input scanning pipeline:
+The middleware is installed on the coordinator and specialist agents. This scanning path applies to their tool results; it does not scan the incoming Alertmanager webhook payload or coordinator-to-specialist prompts.
+
+The tool-result scanning pipeline:
 
 1. Structurally redacts sensitive fields in valid JSON.
 2. Redacts Kubernetes Secret `data` and `stringData` values.
@@ -112,7 +114,7 @@ Prompt-injection scanning is explicitly deferred. Do not describe the current â€
 | Bearer token verification and webhook model | `src/devops_agent/api/alerts.py` |
 | MCP tool allowlists | `src/devops_agent/integrations/grafana_mcp_client.py`, `src/devops_agent/integrations/k8s_mcp_client.py` |
 | Tool-result middleware | `src/devops_agent/agent/tools/tool_result_security.py` |
-| Input scanning | `src/devops_agent/security/input_scanner.py` |
+| Tool-result secret scanning | `src/devops_agent/security/input_scanner.py` |
 | Output scanning | `src/devops_agent/security/output_scanner.py` |
 | Sensitive patterns | `src/devops_agent/security/patterns.py` |
 | Output validation and sanitization | `src/devops_agent/services/investigation_sanitizer.py` |

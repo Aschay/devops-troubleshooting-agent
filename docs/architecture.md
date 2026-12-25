@@ -42,22 +42,22 @@ flowchart LR
         direction TB
         SMW["Specialist middleware"]
         CMW["Coordinator middleware"]
-        INSCAN["Input scanner"]
-        SMW --> INSCAN
-        CMW --> INSCAN
+        TOOLSCAN["Tool-result scanner"]
+        SMW --> TOOLSCAN
+        CMW --> TOOLSCAN
     end
 
     GMCP -.->|"Untrusted tool results"| SMW
     KMCP -.->|"Untrusted tool results"| SMW
 
-    INSCAN -.->|"Scanned tool results"| PA
-    INSCAN -.->|"Scanned tool results"| LA
-    INSCAN -.->|"Scanned tool results"| KA
+    TOOLSCAN -.->|"Scanned tool results"| PA
+    TOOLSCAN -.->|"Scanned tool results"| LA
+    TOOLSCAN -.->|"Scanned tool results"| KA
 
     PA -->|"Specialist tool results"| CMW
     LA -->|"Specialist tool results"| CMW
     KA -->|"Specialist tool results"| CMW
-    INSCAN -.->|"Scanned specialist results"| COORD
+    TOOLSCAN -.->|"Scanned specialist results"| COORD
 
     COORD <--> LLM["Configured LLM providers"]
     PA <--> LLM
@@ -82,7 +82,7 @@ flowchart LR
 
 The diagram shows logical dependencies, not a deployment topology. The application, coordinator, specialist agents and notification dispatcher currently run in one application process. PostgreSQL is an external persistence service. Grafana MCP and Kubernetes MCP are separate integration endpoints.
 
-The two middleware boxes represent instances of the same `SecretsRedactionMiddleware` class, installed on the specialist agents and coordinator. The input scanner receives tool results through this middleware; it does not receive the raw Alertmanager webhook.
+The two middleware boxes represent instances of the same `SecretsRedactionMiddleware` class, installed on the specialist agents and coordinator. The tool-result scanner receives tool results through this middleware; it does not receive the raw Alertmanager webhook.
 
 The output security path represents normalization, validation and output scanning before persistence. Scanner execution is controlled by `SECURITY_SCANNING_ENABLED`; output normalization and validation still run when scanning is disabled.
 
@@ -187,7 +187,7 @@ sequenceDiagram
     participant MCP as MCP servers
     participant SMW as Specialist middleware
     participant CMW as Coordinator middleware
-    participant IN as Input scanner
+    participant IN as Tool-result scanner
     participant SAN as Output sanitizer
     participant OUT as Output scanner
 
@@ -220,7 +220,6 @@ sequenceDiagram
     IN-->>CMW: Scanned specialist result
     CMW-->>C: Return result to coordinator
 
-    S-->>C: Return specialist findings
     C-->>BG: Return final coordinator state and report
 
     BG->>SAN: Normalize and validate report, evidence and failures
