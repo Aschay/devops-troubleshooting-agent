@@ -26,12 +26,12 @@ class JudgeScore(BaseModel):
 
 
 class JudgeEvaluation(BaseModel):
-    scores: JudgeScore
+    reasoning: str
     strengths: list[str]
     weaknesses: list[str]
     unsupported_claims: list[str]
     missing_evidence: list[str]
-    reasoning: str
+    scores: JudgeScore
 
 
 def _require_dict(value: Any, field: str) -> dict:

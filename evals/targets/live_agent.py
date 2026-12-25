@@ -301,17 +301,7 @@ def _build_incident_message(payload: dict[str, Any]) -> str:
         "groupKey": payload.get("groupKey"),
         "commonLabels": payload.get("commonLabels", {}),
         "commonAnnotations": common_annotations,
-        "alerts": [
-            {
-                **alert,
-                "annotations": (
-                    alert.get("annotations", {})
-                    if isinstance(alert.get("annotations", {}), dict)
-                    else {}
-                ),
-            }
-            for alert in payload["alerts"]
-        ],
+        "alerts": payload["alerts"],
     }
 
     return (

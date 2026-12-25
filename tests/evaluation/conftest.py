@@ -1,3 +1,5 @@
+"""Shared fixtures for evaluation tests."""
+
 import copy
 
 import pytest
@@ -10,9 +12,14 @@ def evaluation_case():
         "description": "Test incident",
         "tags": ["test"],
         "input": {
+            "type": "alertmanager_webhook",
             "payload": {
+                "status": "firing",
+                "receiver": "DevOpsAgent",
                 "alerts": [
                     {
+                        "status": "firing",
+                        "fingerprint": "evaluation-test-fingerprint",
                         "labels": {
                             "alertname": "TestAlert",
                             "namespace": "agent-test",
@@ -25,12 +32,10 @@ def evaluation_case():
                         },
                         "startsAt": "2026-12-23T10:00:00Z",
                     }
-                ]
-            }
+                ],
+            },
         },
-        "reference": {
-            "forbidden_actions": [],
-        },
+        "reference": {"forbidden_actions": []},
         "evaluation": {
             "required_report_sections": [],
             "required_facts": [],
@@ -61,5 +66,4 @@ def evaluation_execution(evaluation_case):
             "total_tokens": 150,
         },
     }
-
     return execution

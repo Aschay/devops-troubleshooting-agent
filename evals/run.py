@@ -12,6 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
+from devops_agent.api.alerts import AlertmanagerWebhook
 from evals.evaluators.deterministic import evaluate_deterministic
 from evals.evaluators.judge_model import create_judge_model
 from evals.evaluators.llm_judge import evaluate_investigation_quality
@@ -53,6 +56,38 @@ def relative_results_path(path: Path, output_dir: Path) -> str:
     return path.resolve().relative_to(output_dir.resolve()).as_posix()
 
 
+def validate_case_payload(
+    case: dict[str, Any],
+    line_number: int,
+) -> None:
+    """Validate an evaluation case against the production Alertmanager schema."""
+
+    case_id = case["case_id"]
+    input_data = case.get("input")
+
+    if not isinstance(input_data, dict):
+        raise EvaluationRunError(
+            f"Evaluation case {case_id!r} on line {line_number} "
+            "must contain an input object."
+        )
+
+    payload = input_data.get("payload")
+
+    if not isinstance(payload, dict):
+        raise EvaluationRunError(
+            f"Evaluation case {case_id!r} on line {line_number} "
+            "must contain an input.payload object."
+        )
+
+    try:
+        AlertmanagerWebhook.model_validate(payload)
+    except ValidationError as exc:
+        raise EvaluationRunError(
+            f"Invalid Alertmanager webhook payload for evaluation "
+            f"case {case_id!r} on line {line_number}: {exc}"
+        ) from exc
+
+
 def load_dataset(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         raise EvaluationRunError(f"Dataset not found: {path}")
@@ -85,6 +120,8 @@ def load_dataset(path: Path) -> list[dict[str, Any]]:
                 raise EvaluationRunError(
                     f"Duplicate case_id {case_id!r} on line {line_number}."
                 )
+
+            validate_case_payload(case, line_number)
 
             seen_ids.add(case_id)
             cases.append(case)
@@ -624,6 +661,48 @@ async def run_live_evaluations(
     )
 
 
+def has_failures(results: dict[str, Any]) -> bool:
+    """Return whether an evaluation run contains failed cases or checks."""
+
+    if not isinstance(results, dict):
+        return True
+
+    failed_cases = results.get("failed_cases")
+
+    if type(failed_cases) is not int or failed_cases > 0:
+        return True
+
+    cases = results.get("cases")
+
+    if not isinstance(cases, list):
+        return True
+
+    for case in cases:
+        if not isinstance(case, dict):
+            return True
+
+        if case.get("status") == "failed":
+            return True
+
+        deterministic = case.get("deterministic_evaluation")
+
+        if deterministic is None:
+            continue
+
+        if not isinstance(deterministic, dict):
+            return True
+
+        summary = deterministic.get("summary")
+
+        if not isinstance(summary, dict):
+            return True
+
+        if summary.get("success") is not True:
+            return True
+
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run DevOps Assistant evaluations.")
 
@@ -665,7 +744,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.mode == "live":
-        asyncio.run(
+        results = asyncio.run(
             run_live_evaluations(
                 dataset_path=args.dataset,
                 output_dir=args.output_dir,
@@ -674,7 +753,7 @@ def main() -> None:
             )
         )
     else:
-        asyncio.run(
+        results = asyncio.run(
             run_offline_evaluations(
                 dataset_path=args.dataset,
                 output_dir=args.output_dir,
@@ -682,6 +761,8 @@ def main() -> None:
                 suite=args.suite,
             )
         )
+
+    raise SystemExit(1 if has_failures(results) else 0)
 
 
 if __name__ == "__main__":

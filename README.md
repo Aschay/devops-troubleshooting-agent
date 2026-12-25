@@ -311,26 +311,6 @@ uv run ruff format --check .
 
 The integration tests require an isolated test database. Do not point test execution at the application database.
 
-### Specialist and MCP integration tests
-
-The repository also contains manual runners for testing specialist agents and their MCP integrations:
-
-```bash
-uv run python -m scripts.test_prometheus_mcp
-uv run python -m scripts.test_loki_mcp
-uv run python -m scripts.test_kubernetes_mcp
-```
-
-Agent-level runners are available separately:
-
-```bash
-uv run python -m scripts.test_prometheus_agent
-uv run python -m scripts.test_loki_agent
-uv run python -m scripts.test_kubernetes_agent
-```
-
-These commands require the corresponding MCP services and their dependencies to be reachable.
-
 ## Evaluation
 
 The evaluation framework uses incident scenarios defined in:
@@ -381,7 +361,6 @@ The LLM judge requires `EVAL_JUDGE_API_KEY` and `EVAL_JUDGE_MODEL`. Offline eval
 │   ├── run.py                 # Evaluation entry point
 │   └── publish_langsmith.py   # Publish evaluation results to LangSmith
 ├── k8s/                       # Kubernetes and monitoring infrastructure
-├── scripts/                   # Manual MCP and agent test runners
 ├── src/devops_agent/
 │   ├── agent/
 │   │   ├── persistence/       # LangGraph checkpoint configuration
