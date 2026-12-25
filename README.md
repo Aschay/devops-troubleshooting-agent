@@ -38,7 +38,7 @@ The system is designed to investigate and explain incidents, not to modify infra
 flowchart TD
     AM["Alertmanager"] --> API["FastAPI webhook API"]
     API --> DB[("PostgreSQL")]
-    API --> COORD["LangGraph Coordinator"]
+    API --> COORD[" Coordinator"]
 
     COORD <--> CP[("LangGraph Checkpoints")]
 
