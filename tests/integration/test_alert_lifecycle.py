@@ -543,14 +543,10 @@ async def test_concurrent_firing_alerts_create_one_incident_and_investigation(
             )
 
             await session.execute(
-                delete(IncidentAlert).where(
-                    IncidentAlert.fingerprint == fingerprint
-                )
+                delete(IncidentAlert).where(IncidentAlert.fingerprint == fingerprint)
             )
 
-            await session.execute(
-                delete(Incident).where(Incident.id.in_(incident_ids))
-            )
+            await session.execute(delete(Incident).where(Incident.id.in_(incident_ids)))
 
 
 @pytest.mark.asyncio

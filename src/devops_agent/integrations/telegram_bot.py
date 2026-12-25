@@ -81,7 +81,7 @@ def _split_text(
     chunks: list[str] = []
     current = ""
 
-    for part in re.findall(r"\S+\s*", text):
+    for part in re.findall(r"\s*\S+\s*|\s+", text):
         if measure(part) > max_length:
             if current:
                 chunks.append(current)
@@ -368,9 +368,7 @@ def _format_markdown_table(
             continue
 
         # Display the first column as the entry's bullet.
-        formatted.extend(
-            _format_line_bounded(f"• {values[0]}", max_length)
-        )
+        formatted.extend(_format_line_bounded(f"• {values[0]}", max_length))
 
         # Display remaining columns as readable key-value lines.
         for header, value in zip(headers[1:], values[1:]):
@@ -386,7 +384,7 @@ def _format_markdown_table(
 
 
 def _format_code_block(code: str, max_length: int) -> list[str]:
-    """Split code into valid Telegram pre blocks without losing whitespace."""
+    """Split code into bounded Telegram pre blocks, preserving complete lines."""
 
     wrapper_length = _telegram_length("<pre></pre>")
     content_limit = max_length - wrapper_length
@@ -396,28 +394,63 @@ def _format_code_block(code: str, max_length: int) -> list[str]:
 
     fragments: list[str] = []
     current = ""
+    current_length = 0
 
-    # Measure escaped code so HTML entities cannot exceed the limit.
-    # Split by characters to preserve indentation and whitespace.
-    for char in code:
-        escaped_length = _telegram_length(
-            html.escape(current + char, quote=False)
-        )
+    def split_long_line(line: str) -> list[str]:
+        """Split an individual oversized line without breaking HTML entities."""
+        parts: list[str] = []
+        part = ""
+        part_length = 0
 
-        if escaped_length > content_limit:
+        for char in line:
+            escaped_char = html.escape(char, quote=False)
+            char_length = _telegram_length(escaped_char)
+
+            if char_length > content_limit:
+                raise ValueError(
+                    "Telegram message limit is too small for one escaped character"
+                )
+
+            if part and part_length + char_length > content_limit:
+                parts.append(part)
+                part = ""
+                part_length = 0
+
+            part += char
+            part_length += char_length
+
+        if part:
+            parts.append(part)
+
+        return parts
+
+    for line in code.splitlines(keepends=True):
+        line_length = _telegram_length(html.escape(line, quote=False))
+
+        # Only split inside a line when that line cannot fit by itself.
+        if line_length > content_limit:
             if current:
                 fragments.append(current)
+                current = ""
+                current_length = 0
 
-            current = char
+            fragments.extend(split_long_line(line))
+            continue
+
+        # Otherwise, move the entire line to the next block.
+        if current and current_length + line_length > content_limit:
+            fragments.append(current)
+            current = line
+            current_length = line_length
         else:
-            current += char
+            current += line
+            current_length += line_length
 
     if current or not fragments:
         fragments.append(current)
 
     return [
-        f"<pre>{html.escape(fragment, quote=False)}</pre>"
-        for fragment in fragments
+        f"<pre>{html.escape(fragment, quote=False)}</pre>" for fragment in fragments
     ]
 
 
@@ -474,9 +507,7 @@ def _format_report(report: str, max_block_length: int) -> list[str]:
                 table_lines.append(table_line)
                 index += 1
 
-            blocks.extend(
-                _format_markdown_table(table_lines, max_block_length)
-            )
+            blocks.extend(_format_markdown_table(table_lines, max_block_length))
             continue
 
         if not line.strip():

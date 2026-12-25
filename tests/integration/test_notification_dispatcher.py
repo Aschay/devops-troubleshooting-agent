@@ -301,9 +301,7 @@ async def test_dispatch_respects_telegram_retry_after(
 
     assert notification.status == "pending"
     assert notification.attempts == 1
-    assert notification.next_attempt_at >= (
-        datetime.now(UTC) + timedelta(seconds=55)
-    )
+    assert notification.next_attempt_at >= (datetime.now(UTC) + timedelta(seconds=55))
 
 
 @pytest.mark.asyncio
@@ -421,9 +419,7 @@ async def test_concurrent_claims_do_not_claim_same_notification(
             async with session_factory() as session2, session2.begin():
                 repository2 = NotificationRepository(session2)
 
-                second_claim = await repository2.claim_pending_notifications(
-                    limit=1
-                )
+                second_claim = await repository2.claim_pending_notifications(limit=1)
 
                 assert second_claim == []
 
@@ -462,15 +458,11 @@ async def test_concurrent_claims_do_not_claim_same_notification(
                     )
                 )
                 await session.execute(
-                    delete(Investigation).where(
-                        Investigation.id == investigation_id
-                    )
+                    delete(Investigation).where(Investigation.id == investigation_id)
                 )
 
             await session.execute(
-                delete(IncidentAlert).where(
-                    IncidentAlert.fingerprint == fingerprint
-                )
+                delete(IncidentAlert).where(IncidentAlert.fingerprint == fingerprint)
             )
 
             if incident_id is not None:

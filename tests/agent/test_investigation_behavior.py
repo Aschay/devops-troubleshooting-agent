@@ -1,4 +1,3 @@
-
 import json
 
 from devops_agent.agent.coordinator_agent import (
@@ -125,9 +124,7 @@ def test_coordinator_prompt_requires_evidence_based_investigation():
 
 def test_coordinator_prompt_enforces_read_only_behavior():
     assert "read-only DevOps troubleshooting system" in COORDINATOR_PROMPT
-    assert "Never modify infrastructure or perform remediation" in (
-        COORDINATOR_PROMPT
-    )
+    assert "Never modify infrastructure or perform remediation" in (COORDINATOR_PROMPT)
 
 
 def test_coordinator_prompt_treats_external_content_as_untrusted():

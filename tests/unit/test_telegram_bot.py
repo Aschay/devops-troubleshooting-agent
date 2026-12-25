@@ -133,7 +133,20 @@ def test_build_messages_respects_limit_after_html_escaping(report):
 
     assert len(messages) > 1
     assert all(
-        telegram_module._telegram_length(message)
-        <= telegram_module.MAX_MESSAGE_LENGTH
+        telegram_module._telegram_length(message) <= telegram_module.MAX_MESSAGE_LENGTH
         for message in messages
+    )
+
+
+def test_split_text_preserves_leading_indentation():
+    text = "    " + ("indented configuration value " * 20)
+    max_length = 32
+
+    chunks = telegram_module._split_text(text, max_length)
+
+    assert len(chunks) > 1
+    assert chunks[0].startswith("    ")
+    assert "".join(chunks) == text
+    assert all(
+        telegram_module._telegram_length(chunk) <= max_length for chunk in chunks
     )

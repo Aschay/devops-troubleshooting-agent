@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
             if dispatcher_task is not None:
                 await dispatcher.stop()
                 await dispatcher_task
-                
+
             await close_database()
             await stop_telegram_bot()
 
@@ -68,6 +68,12 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.get("/health", tags=["Health"], include_in_schema=False)
+async def health_check():
+    return {"status": "healthy"}
+
 
 app.include_router(alerts_router)
 

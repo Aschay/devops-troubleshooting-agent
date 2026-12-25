@@ -96,7 +96,6 @@ async def test_judge_returns_structured_scores_and_weighted_result(
     assert calculate_weighted_score(expected_scores) == expected_score
 
 
-
 def test_create_judge_model_uses_evaluation_configuration(
     monkeypatch,
 ):

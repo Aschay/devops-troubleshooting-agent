@@ -161,8 +161,7 @@ class NotificationDispatcher:
 
             if not marked:
                 logger.error(
-                    "Could not mark delivered notification as sent: "
-                    "notification_id=%s",
+                    "Could not mark delivered notification as sent: notification_id=%s",
                     notification_id,
                 )
                 return

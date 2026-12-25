@@ -462,15 +462,14 @@ async def test_alert_webhook_rejects_unauthorized_request():
     assert response.status_code == 401
     assert response.json()["detail"] == "Unauthorized"
     assert response.headers["www-authenticate"] == "Bearer"
-    
+
+
 async def test_invalid_alert_rejects_entire_webhook_without_persisting(
     db_session,
     monkeypatch,
 ):
     async def unexpected_process_alert_events(alerts):
-        pytest.fail(
-            "process_alert_events must not run when webhook validation fails."
-        )
+        pytest.fail("process_alert_events must not run when webhook validation fails.")
 
     monkeypatch.setattr(
         alerts_api.incident_service,
@@ -538,4 +537,4 @@ async def test_invalid_alert_rejects_entire_webhook_without_persisting(
         ),
     }
 
-    assert counts_after == counts_before    
+    assert counts_after == counts_before

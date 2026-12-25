@@ -184,9 +184,7 @@ async def test_new_firing_alert_creates_incident(
 
     assert association_kwargs["fingerprint"] == fingerprint
     assert association_kwargs["incident_id"] == incident_id
-    assert association_kwargs["starts_at"] == datetime(
-        2026, 12, 16, 10, 0, tzinfo=UTC
-    )
+    assert association_kwargs["starts_at"] == datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 
 
 @pytest.mark.asyncio

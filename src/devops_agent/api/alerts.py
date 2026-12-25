@@ -80,10 +80,10 @@ class AlertmanagerWebhook(BaseModel):
 
             alert_status = alert.get("status", self.status)
 
-            if (
-                not isinstance(alert_status, str)
-                or alert_status not in {"firing", "resolved"}
-            ):
+            if not isinstance(alert_status, str) or alert_status not in {
+                "firing",
+                "resolved",
+            }:
                 raise ValueError(
                     f"alerts[{index}].status must be 'firing' or 'resolved'."
                 )
@@ -398,7 +398,7 @@ async def _investigate_alerts(
             incident_ids,
             thread_id,
         )
-    except Exception as exc: 
+    except Exception as exc:
         logger.exception(
             "Investigation result finalization failed; leaving it running "
             "for recovery: incidents=%s thread=%s error_type=%s",
@@ -564,9 +564,7 @@ async def recover_running_investigations(
                 snapshot = await coordinator.aget_state(config)
 
                 if not isinstance(snapshot.values, dict):
-                    raise TypeError(
-                        "Recovered LangGraph checkpoint has invalid state."
-                    )
+                    raise TypeError("Recovered LangGraph checkpoint has invalid state.")
 
                 if snapshot.next:
                     recovery_attempt = (
@@ -632,7 +630,7 @@ async def recover_running_investigations(
                 recovery_attempt,
             )
 
-        except Exception as exc:  
+        except Exception as exc:
             logger.exception(
                 "Investigation recovery failed; leaving it running: "
                 "thread_id=%s attempt=%s error_type=%s",

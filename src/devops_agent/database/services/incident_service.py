@@ -151,9 +151,7 @@ class IncidentService:
                         received_at=received_at,
                     )
 
-                    incident = await repository.get_incident(
-                        association.incident_id
-                    )
+                    incident = await repository.get_incident(association.incident_id)
 
                     if incident is not None and incident.status == "open":
                         repository.update_incident_status(
@@ -276,8 +274,7 @@ class IncidentService:
                 )
 
                 logger.error(
-                    "Investigation recovery limit exhausted: "
-                    "thread_id=%s attempts=%d",
+                    "Investigation recovery limit exhausted: thread_id=%s attempts=%d",
                     thread_id,
                     MAX_RECOVERY_ATTEMPTS,
                 )
@@ -299,13 +296,11 @@ class IncidentService:
             incident_repository = IncidentRepository(session)
             notification_repository = NotificationRepository(session)
 
-            investigation_id = (
-                await investigation_repository.complete_investigation(
-                    thread_id=thread_id,
-                    report=report,
-                    evidence=evidence,
-                    specialist_failures=specialist_failures,
-                )
+            investigation_id = await investigation_repository.complete_investigation(
+                thread_id=thread_id,
+                report=report,
+                evidence=evidence,
+                specialist_failures=specialist_failures,
             )
 
             if investigation_id is None:
