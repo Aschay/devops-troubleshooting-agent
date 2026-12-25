@@ -34,6 +34,7 @@ The system is designed to investigate and explain incidents, not to modify infra
 ## Architecture
 
 ```mermaid
+
 flowchart TB
 
     AM["Alertmanager"]
@@ -46,9 +47,8 @@ flowchart TB
         subgraph LANGGRAPH["LangGraph Runtime"]
             direction TB
 
-            INPUT_SEC["Input Security Scanner"]
             COORD["Coordinator"]
-            TOOL_SEC["Tool Security Middleware"]
+            TOOL_SEC["SecretsRedactionMiddleware<br/>(Coordinator and Specialist Agents)"]
 
             subgraph AGENTS["Specialist Agents"]
                 direction LR
@@ -59,6 +59,7 @@ flowchart TB
         end
 
         SAN["Investigation Sanitization"]
+        OUTPUT_SEC["Output Scanner"]
         REPORT["Investigation Report"]
         NOTIFY["Notification Delivery"]
 
@@ -70,7 +71,8 @@ flowchart TB
         LA --> COORD
         KA --> COORD
         COORD --> SAN
-        SAN --> REPORT
+        SAN --> OUTPUT_SEC
+        OUTPUT_SEC --> REPORT
         REPORT --> NOTIFY
     end
 
@@ -118,19 +120,19 @@ flowchart TB
 
     GMCP -. "Tool results" .-> TOOL_SEC
     KMCP -. "Tool results" .-> TOOL_SEC
-    TOOL_SEC -. "Scanned results" .-> AGENTS
-    TOOL_SEC -. "Scanned results" .-> COORD
-
-    INPUT_SEC -.- LANGGRAPH
+    TOOL_SEC -. "Scanned tool results" .-> AGENTS
+    TOOL_SEC -. "Scanned specialist results" .-> COORD
 
     COORD --> MODELS
     LANGGRAPH -.-> CHECKPOINTS
     LANGGRAPH -.-> LS
 
-    COORD --> INCIDENTS
+    API --> INCIDENTS
+    SAN --> INCIDENTS
     NOTIFY --> OUTBOX
     OUTBOX --> NOTIFY
     NOTIFY --> TG
+
 ```
 
 ### Main components
@@ -400,3 +402,18 @@ For these reasons, do not assume that multiple application replicas can safely c
 ---
 
 **DevOps Assistant is an investigation system, not an automated remediation platform.** Its purpose is to reduce the time spent correlating operational evidence and to make incident findings more transparent, traceable and actionable.
+
+## Documentation
+
+Detailed technical documentation is available in the [`docs/`](docs/) directory.
+
+| Document | Description |
+|---|---|
+| [Architecture](docs/architecture.md) | System architecture, components, runtime workflows and persistence model. |
+| [Alertmanager Integration](docs/alertmanager-integration.md) | Webhook configuration, authentication, payload handling and incident lifecycle. |
+| [Operations Runbook](docs/operations-runbook.md) | Operational procedures, troubleshooting and recovery. |
+| [Security Model](docs/security-model.md) | Trust boundaries, security controls and known limitations. |
+| [Evaluation](docs/evaluation.md) | Evaluation datasets, execution modes, evaluators and results. |
+| [Configuration](docs/configuration.md) | Application environment variables and configuration reference. |
+| [Contributing](CONTRIBUTING.md) | Development setup, testing and contribution guidelines. |
+| [Architecture Decision Records](docs/decisions/) | Records of significant architecture decisions.
