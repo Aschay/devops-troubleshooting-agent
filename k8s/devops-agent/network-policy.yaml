@@ -1,0 +1,110 @@
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: devops-agent
+  namespace: devops-agent
+  labels:
+    app.kubernetes.io/name: devops-agent
+    app.kubernetes.io/part-of: devops-troubleshooting-agent
+
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devops-agent
+
+  policyTypes:
+    - Ingress
+    - Egress
+
+  ingress:
+
+    # Only Alertmanager Pods in the monitoring namespace
+    # can access the webhook.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+
+      ports:
+        - protocol: TCP
+          port: 8888
+
+  egress:
+
+    # Cluster DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+
+      ports:
+        - protocol: UDP
+          port: 53
+
+        - protocol: TCP
+          port: 53
+
+    # Existing PostgreSQL Pod.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+
+          podSelector:
+            matchLabels:
+              app: postgres
+
+      ports:
+        - protocol: TCP
+          port: 5432
+
+    # Existing Grafana MCP Pod.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+
+          podSelector:
+            matchLabels:
+              app: grafana-mcp
+
+      ports:
+        - protocol: TCP
+          port: 8000
+
+    # Existing Kubernetes MCP Pod.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+
+          podSelector:
+            matchLabels:
+              app: k8s-mcp-server
+
+      ports:
+        - protocol: TCP
+          port: 8080
+
+    # External HTTPS:
+    # model providers, Telegram and optional LangSmith.
+    #
+    # This is intentionally broad because the providers use external
+    # endpoints with changing IP addresses. It permits HTTPS egress,
+    # not unrestricted access to arbitrary ports.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+
+      ports:
+        - protocol: TCP
+          port: 443

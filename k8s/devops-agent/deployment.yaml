@@ -1,0 +1,165 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devops-agent
+  namespace: devops-agent
+  labels:
+    app.kubernetes.io/name: devops-agent
+    app.kubernetes.io/part-of: devops-troubleshooting-agent
+
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 1200
+
+  # Do not overlap application instances.
+  # Startup recovery and the Telegram poller are in-process.
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: devops-agent
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: devops-agent
+        app.kubernetes.io/part-of: devops-troubleshooting-agent
+
+    spec:
+      serviceAccountName: devops-agent
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+
+      # Uvicorn gets up to 240 seconds for graceful shutdown.
+      # The remaining time is reserved for process cleanup.
+      terminationGracePeriodSeconds: 300
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      initContainers:
+
+        # Run database migrations before starting the API.
+        - name: migrate
+
+          image: devops-agent:0.1.0
+          imagePullPolicy: IfNotPresent
+
+          command:
+            - alembic
+
+          args:
+            - upgrade
+            - head
+
+          envFrom:
+            - configMapRef:
+                name: devops-agent-config
+
+            - secretRef:
+                name: devops-agent-env
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      containers:
+
+        - name: devops-agent
+
+          # Local Docker Desktop image.
+          # Replace with a versioned registry image for remote clusters.
+          image: devops-agent:0.1.0
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 8888
+              protocol: TCP
+
+          envFrom:
+            - configMapRef:
+                name: devops-agent-config
+
+            - secretRef:
+                name: devops-agent-env
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          # Allow up to 15 minutes for application initialization
+          # and startup recovery before startup is considered failed.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 90
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          # Initial sizing, to be validated under real investigation load.
+          # LLM Guard is enabled and its dependency tree includes PyTorch
+          # and Transformers, so 768Mi is not a safe assumed ceiling.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 1Gi
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 768Mi

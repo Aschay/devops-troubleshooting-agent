@@ -59,3 +59,6 @@ k8s/grafan-mcp-server/grafana-mcp-secrets.env
 
 # Alembic
 alembic/__pycache__/
+
+#secrets
+/k8s/devops-agent/secret.yaml
