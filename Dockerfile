@@ -20,6 +20,13 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=0 \
     UV_NO_PROGRESS=1
 
+# Libraries needed for HTTPS downloads and native OpenMP dependencies.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Install locked production dependencies only.
@@ -36,6 +43,24 @@ COPY src/ ./src/
 # Install the application as a non-editable package.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
+
+# Install both spaCy models required by LLM Guard 0.3.16.
+# The Chinese model's dependencies are resolved during installation.
+RUN uv pip install \
+    --python /app/.venv/bin/python \
+    https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl \
+    https://github.com/explosion/spacy-models/releases/download/zh_core_web_sm-3.8.0/zh_core_web_sm-3.8.0-py3-none-any.whl
+
+# Verify installed dependencies.
+RUN uv pip check --python /app/.venv/bin/python
+
+# Download Hugging Face models into a directory that will be
+# copied into the runtime image.
+ENV HF_HUB_CACHE=/opt/huggingface/hub
+
+# Initialize and exercise the actual application security scanners.
+# This downloads the DeBERTa model during the image build.
+RUN /app/.venv/bin/python -m devops_agent.security.warmup
 
 
 # --------------------------------------------------
@@ -62,8 +87,9 @@ RUN groupadd --system --gid 10001 app \
 
 WORKDIR /app
 
-# Copy installed environment and migration files.
+# Copy installed environment, Hugging Face models and migration files.
 COPY --from=builder --chown=10001:10001 /app/.venv /app/.venv
+COPY --from=builder --chown=10001:10001 /opt/huggingface /opt/huggingface
 COPY --chown=10001:10001 alembic.ini ./
 COPY --chown=10001:10001 alembic ./alembic
 
@@ -71,6 +97,10 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
+    HF_HOME=/tmp/huggingface \
+    HF_HUB_CACHE=/opt/huggingface/hub \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
     ENVIRONMENT=production \
     DEBUG=false \
     RELOAD=false

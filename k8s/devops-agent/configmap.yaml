@@ -17,7 +17,7 @@ data:
 
   TELEGRAM_ENABLED: "true"
 
-  LANGSMITH_TRACING: "false"
+  LANGSMITH_TRACING: "true"
   LANGSMITH_ENDPOINT: "https://eu.api.smith.langchain.com"
 
   # Existing Grafana MCP Service.
