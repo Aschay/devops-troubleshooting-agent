@@ -436,3 +436,5 @@ Detailed technical documentation is available in the [`docs/`](docs/) directory.
 | [Configuration](docs/configuration.md) | Application environment variables and configuration reference. |
 | [Contributing](CONTRIBUTING.md) | Development setup, testing and contribution guidelines. |
 | [Architecture Decision Records](docs/decisions/) | Records of significant architecture decisions. |
+| [Cluster Setup](docs/cluster-setup.md) | Kubernetes environment, deployment order, verification and troubleshooting. |
+| [Limitations](docs/limitations.md) | Known limitations, deliberate choices and deferred work. |
