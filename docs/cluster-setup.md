@@ -227,9 +227,7 @@ The files in `k8s/kube-prometheus/manifests/` are based on upstream kube-prometh
 | `CPUThrottlingHigh` expression replaced | Rule 7 of group 1 in `PrometheusRule/kubernetes-monitoring-rules` | cAdvisor metrics lack Kubernetes labels in this environment. The replacement joins them with `kube_pod_container_info` using container IDs to recover the namespace, pod and container labels while retaining the 25% throttling threshold. |
 
 **Index-based patches.** Some local changes target specific entries inside upstream YAML arrays, such as NetworkPolicy ingress rules, volume mounts and Prometheus rule groups. The patches use array positions to make focused modifications without replacing entire upstream resources. This keeps the local changes small, but makes them dependent on the upstream array ordering.
-
-After regenerating or upgrading kube-prometheus manifests, verify that the targeted entries still correspond to the intended resources before applying the patches. In particular, check the node-exporter mounts, Grafana storage volume, NetworkPolicy ingress rule and Prometheus rule groups. An upstream change in array ordering could cause a patch to affect a different entry or fail to apply.
-**Index-based patches.** The `ingress/1`, `volumeMounts/0` and `/1`, `groups/8/rules/0`, `groups/7/rules/0` and `groups/1/rules/7` patches address array positions. After a kube-prometheus upgrade, a position can refer to a different element and the patch can silently change the wrong rule or rule group. Re-check every index-based patch after regenerating the manifests.
+The Kustomize patches target specific positions in upstream YAML arrays: `ingress/1`, node-exporter `volumeMounts/0` and `/1`, Grafana `volumes/0`, and Prometheus rule entries `groups/8/rules/0`, `groups/7/rules/0` and `groups/1/rules/7`. These positions depend on upstream array ordering. After regenerating or upgrading kube-prometheus, verify that each patch still targets the intended entry. Changes in array ordering could cause a patch to fail or modify the wrong entry.
 
 ### Alertmanager routing
 
@@ -266,9 +264,15 @@ The committed manifests and values files represent the intended deployment. Re-r
 
 | Store | Retention | Consequence |
 | --- | --- | --- |
-| Loki | 24 hours (`retention_period: 24h`, compactor retention enabled) | Logs older than a day are not available. An investigation that runs late, for example after recovery, may find no logs. |
-| Prometheus | Not set in the manifests | The effective value is the Prometheus Operator default. Check it with `kubectl get prometheus k8s -n monitoring -o jsonpath='{.spec.retention}'`; an empty result means the default applies. |
+| Loki | 24 hours (`retention_period: 24h`, Compactor retention enabled) | Logs older than a day are eligible for deletion. The Compactor removes expired data asynchronously, so late investigations may find no logs. |
+| Prometheus | Not explicitly configured in the manifests | The effective value is the Prometheus Operator default. Check it with `kubectl get prometheus k8s -n monitoring -o jsonpath='{.spec.retention}'`; an empty result means the default applies. |
 | PostgreSQL | No cleanup job | Investigations, reports, notifications and LangGraph checkpoints are kept indefinitely. See [Limitations](limitations.md). |
+
+### Storage configuration
+
+- **Loki:** Single-binary deployment with a 3 GiB PVC (`storage-loki-0`), `hostpath` storage class and filesystem backend.
+- **Prometheus:** No persistent volume claim is configured. The Prometheus Operator uses `emptyDir` by default, so TSDB data does not survive Pod recreation.
+- **Capacity:** Monitor storage usage and available bytes. Loki does not automatically delete data based on free disk space; its Compactor applies the configured retention policy.
 
 ## 10. Operational notes
 
@@ -289,13 +293,14 @@ The committed manifests and values files represent the intended deployment. Re-r
 
 Treat the following as changes to make, not as a complete production guide:
 
-- Run Prometheus, Alertmanager, Loki and PostgreSQL with replication and backups.
+- Run Prometheus, Alertmanager, Loki and PostgreSQL with appropriate replication..
 - Replace `hostpath` storage with a real storage class, and Loki filesystem storage with object storage.
 - Set explicit retention for Loki and Prometheus.
 - Put authentication and TLS in front of both MCP servers (an OIDC-based token is one option).
 - Remove the Docker Desktop patches (node-exporter `mountPropagation`, control-plane alert removal, `CPUThrottlingHigh` rewrite) and re-evaluate the other patches.
 - Replace the development database credentials and manage secrets outside the repository.
 - Replace the current single-replica application deployment with a multi-replica-safe design before scaling the agent.
+- Add backup and recovery mechanisms when needed, including storage versioning, replication, deletion protection and tested restore procedures.
 
 ## 12. Troubleshooting
 
