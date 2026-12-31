@@ -51,7 +51,7 @@ spec:
         # Run database migrations before starting the API.
         - name: migrate
 
-          image: devops-agent:scanner-fixed
+          image: devops-agent:0.1.0   
           imagePullPolicy: IfNotPresent
 
           command:

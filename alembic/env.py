@@ -1,11 +1,10 @@
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
 from devops_agent.core.config import settings
-from devops_agent.database.base import Base
 from devops_agent.database import models  # noqa: F401
-
+from devops_agent.database.base import Base
 
 config = context.config
 
@@ -28,10 +27,7 @@ LANGGRAPH_TABLES = {
 
 
 def include_object(object, name, type_, reflected, compare_to):
-    if type_ == "table" and name in LANGGRAPH_TABLES:
-        return False
-
-    return True
+    return not (type_ == "table" and name in LANGGRAPH_TABLES)
 
 
 def run_migrations_offline() -> None:
