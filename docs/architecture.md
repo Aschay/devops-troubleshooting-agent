@@ -136,7 +136,7 @@ When the result is a `ToolMessage` and security scanning is enabled, the middlew
 
 The input scanner processes content using structural JSON redaction, the LLM Guard Secrets scanner and custom Regex patterns. Sensitive structured fields, including Kubernetes Secret `data` and `stringData`, are redacted.
 
-The middleware also protects the coordinator from untrusted specialist tool results returned by the specialist tools. These results pass through the coordinator's own middleware before reaching it.
+Specialist tool responses returned as `ToolMessage` objects also pass through the coordinator's middleware before reaching it. Specialist failure paths return a LangGraph `Command` containing an application-generated failure message; this `Command` result is not scanned by the coordinator middleware.
 
 If input scanning raises an exception, the middleware withholds the tool result from the agent and replaces its content with:
 
@@ -146,7 +146,7 @@ The agent therefore does not receive the original unscanned result through that 
 
 **Alertmanager webhook input**
 
-The incoming Alertmanager webhook is authenticated and validated by the API. Its original JSON payload is preserved for investigation persistence before alert normalization and filtering.
+The incoming Alertmanager webhook is authenticated and validated by the API. When eligible firing alerts are claimed and an investigation is created, the original webhook JSON is stored with that investigation before the alerts are normalized or filtered for investigation. Webhooks that do not create an investigation are not stored as investigation payloads.
 
 The raw webhook payload and the initial coordinator message and `alert_context` are not currently passed through `scan_input_text()`. The input scanner described above processes tool results, not the incoming Alertmanager webhook.
 
@@ -338,7 +338,7 @@ An incident represents the lifecycle associated with one Alertmanager fingerprin
 
 Investigation completion, incident investigation-status updates and notification creation are committed in one database transaction. Application-owned tables are managed through Alembic. LangGraph initializes its checkpoint tables through `checkpointer.setup()`; those tables are not part of the application's Alembic metadata.
 
-The original webhook payload is preserved for investigation and recovery. The input scanner does not modify this persisted payload.
+For each created investigation, its originating webhook payload is preserved for investigation and recovery. The input scanner does not modify that persisted payload.
 
 ## 6. Failure and recovery boundaries
 

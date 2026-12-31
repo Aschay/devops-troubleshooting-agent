@@ -193,33 +193,30 @@ The Alertmanager webhook path is:
 /api/v1/alerts
 ```
 
-The receiver configuration uses:
+The integration requires two additions to the existing Alertmanager configuration. These are fragments, not a complete replacement configuration.
+
+**1. Add the following receiver to the existing `receivers` list:**
 
 ```yaml
-route:
-  receiver: Default
-  group_by:
-    - namespace
-  group_wait: 30s
-  group_interval: 4m
-  repeat_interval: 12h
-  routes:
-    - matchers:
-        - severity = critical
-      receiver: DevOpsAgent
-
-receivers:
-  - name: Default
-
-  - name: DevOpsAgent
-    webhook_configs:
-      - url: http://devops-agent.devops-agent.svc.cluster.local:8888/api/v1/alerts
-        send_resolved: true
-        http_config:
-          authorization:
-            type: Bearer
-            credentials_file: /etc/alertmanager/secrets/devops-agent-webhook/token
+- name: DevOpsAgent
+  webhook_configs:
+    - url: http://devops-agent.devops-agent.svc.cluster.local:8888/api/v1/alerts
+      send_resolved: true
+      http_config:
+        authorization:
+          type: Bearer
+          credentials_file: /etc/alertmanager/secrets/devops-agent-webhook/token
 ```
+
+**2. Add the following route to the existing `route.routes` list, after the existing `Watchdog` and `InfoInhibitor` routes:**
+
+```yaml
+- matchers:
+    - severity = critical
+  receiver: DevOpsAgent
+```
+
+Preserve the existing root route settings, inhibit rules, receivers (`Default`, `Watchdog`, `Critical` and `null`), and existing routes.
 
 The referenced file is provided by the `devops-agent-webhook` Secret in the `monitoring` namespace. Its `token` key must match the application's `ALERTMANAGER_WEBHOOK_TOKEN`.
 

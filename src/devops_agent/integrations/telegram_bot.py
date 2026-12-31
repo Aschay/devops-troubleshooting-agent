@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from telegram import Bot, Update
+from telegram import Bot, LinkPreviewOptions, Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import (
@@ -748,6 +748,7 @@ async def send_alert_report(
                 chat_id=chat_id,
                 text=message,
                 parse_mode=ParseMode.HTML,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
             )
 
         except BadRequest as error:
@@ -764,6 +765,7 @@ async def send_alert_report(
             await telegram_bot.send_message(
                 chat_id=chat_id,
                 text=_html_to_plain_text(message),
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
             )
 
     logger.info(

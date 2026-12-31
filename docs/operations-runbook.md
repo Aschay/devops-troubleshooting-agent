@@ -198,3 +198,57 @@ kubectl get deployment devops-agent -n devops-agent
 kubectl get pods -n devops-agent -o wide
 kubectl rollout status deployment/devops-agent -n devops-agent
 ```
+
+### View application logs
+
+```bash
+kubectl logs -n devops-agent deployment/devops-agent -c devops-agent --since=1h
+```
+
+To follow logs continuously:
+
+```bash
+kubectl logs -n devops-agent deployment/devops-agent -c devops-agent --follow
+```
+
+### Inspect database migration logs
+
+The Deployment runs migrations in the `migrate` init container before starting the application.
+
+```bash
+kubectl logs -n devops-agent deployment/devops-agent -c migrate
+```
+
+If the migration fails, inspect the Pod events and the init container logs before restarting the Deployment.
+
+### Verify application images
+
+```bash
+kubectl describe deployment devops-agent -n devops-agent
+```
+
+Check that both the `migrate` init container and `devops-agent` application container use the expected image version.
+
+The current manifest uses `devops-agent:0.1.0` for both.
+
+### Restart after configuration changes
+
+The application receives configuration through environment variables imported from its ConfigMap and Secret. Changes are not automatically applied to existing containers.
+
+After updating and applying either resource, restart the Deployment:
+
+```bash
+kubectl rollout restart deployment/devops-agent -n devops-agent
+kubectl rollout status deployment/devops-agent -n devops-agent
+```
+
+### Check application configuration
+
+Check individual non-secret settings without printing the entire environment:
+
+```bash
+kubectl exec -n devops-agent deployment/devops-agent -c devops-agent -- printenv SECURITY_SCANNING_ENABLED
+kubectl exec -n devops-agent deployment/devops-agent -c devops-agent -- printenv LANGSMITH_TRACING
+```
+
+Do not use `printenv` without specifying a variable, or display Secret contents, because the environment also contains credentials.

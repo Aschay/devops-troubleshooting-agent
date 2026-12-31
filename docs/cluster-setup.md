@@ -18,8 +18,8 @@ flowchart LR
             GRAF -->|"queries"| LOKI
             PROM -->|"alerts"| AM["Alertmanager"]
             LOKI -->|"ruler alerts"| AM
-            GMCP["Grafana MCP<br/>NodePort 30081"] --> GRAF
-            KMCP["Kubernetes MCP<br/>NodePort 30082"] --> API["Kubernetes API"]
+            GMCP["Grafana MCP<br/>ClusterIP :8000"] --> GRAF
+            KMCP["Kubernetes MCP<br/>ClusterIP :8080"] --> API["Kubernetes API"]
             PG[("PostgreSQL")]
         end
 
@@ -56,13 +56,11 @@ Versions are taken from the `app.kubernetes.io/version` labels, Helm chart label
 | node-exporter | 1.12.1 | kube-prometheus | ClusterIP |
 | Loki | 3.7.10 (chart `loki-21.3.1`) | Helm chart | ClusterIP |
 | Alloy | v1.22.0 (chart `alloy-1.16.0`) | Helm chart | ClusterIP |
-| Grafana MCP server | `grafana/mcp-grafana:2.0.2` | Plain manifest | NodePort 30081 to container port 8000 |
-| Kubernetes MCP server | `quay.io/containers/kubernetes_mcp_server:v0.2.0` | Plain manifest | NodePort 30082 to container port 8080 |
+| Grafana MCP server | `grafana/mcp-grafana:2.0.2` | Plain manifest | ClusterIP, port 8000 |
+| Kubernetes MCP server | `quay.io/containers/kubernetes_mcp_server:v0.2.0` | Plain manifest | ClusterIP, port 8080 |
 | PostgreSQL | `postgres:17.11-bookworm` | Plain manifest (StatefulSet, 1 GiB PVC) | ClusterIP |
 | Ollama | `ollama/ollama:0.40.16` (chart `ollama-1.96.0`) | Helm chart | ClusterIP |
 | DevOps Agent | `devops-agent:0.1.0` | Plain manifest | ClusterIP, port 8888 |
-
-> **To record:** the kube-prometheus release (or commit) the manifests were generated from is not stored in the repository. Add it here, together with how the manifests were produced.
 
 Ollama is deployed but is not used by the default model providers.
 
@@ -70,8 +68,8 @@ Ollama is deployed but is not used by the default model providers.
 
 | Service | How the host reaches it |
 | --- | --- |
-| Grafana MCP server | `http://localhost:30081/mcp` (NodePort). Health endpoint `/healthz` on container port 8081. |
-| Kubernetes MCP server | `http://localhost:30082/mcp` (NodePort). |
+| Grafana MCP server | ClusterIP only. Use `kubectl port-forward -n monitoring svc/grafana-mcp 30081:8000`, then access `http://localhost:30081/mcp`. Health endpoint `/healthz` is on container port 8081. |
+| Kubernetes MCP server | ClusterIP only. Use `kubectl port-forward -n monitoring svc/k8s-mcp-server 30082:8080`, then access `http://localhost:30082/mcp`. |
 | PostgreSQL | ClusterIP only. For host-side access, forward the port: `kubectl port-forward -n monitoring svc/postgres 5432:5432`. Confirm the service name with `kubectl get svc -n monitoring`. The in-cluster application connects through `postgres.monitoring.svc.cluster.local:5432`. |
 | Grafana, Prometheus, Alertmanager, Loki | ClusterIP only. Use `kubectl port-forward` when you need the UI or API. |
 | Ollama | ClusterIP only. The default `OLLAMA_HOST` is `http://localhost:31434`, which requires a port-forward to container port 11434. |
@@ -127,8 +125,6 @@ The webhook token in the application Secret must match the `token` in `devops-ag
 The Grafana service-account token can only be created after Grafana is running (section 5, step 4). Create the service account in the Grafana UI and give it access to read the Prometheus and Loki data sources.
 
 ## 5. Deployment order
-
-> **To confirm:** this is the standard sequence derived from the manifests in this repository. Confirm it against the commands you actually run before relying on it.
 
 1. **CRDs and namespace.**
 
@@ -213,23 +209,26 @@ The Loki endpoints need no tenant header, because `auth_enabled` is `false`.
 
 ## 7. Local changes to kube-prometheus
 
-The files in `k8s/kube-prometheus/manifests/` are upstream output. These are the local changes, applied by `k8s/kube-prometheus/kustomization.yaml` unless a file is named.
+The files in `k8s/kube-prometheus/manifests/` are based on upstream kube-prometheus output. Local changes are applied through `k8s/kube-prometheus/kustomization.yaml` or made directly in the manifests, as indicated below.
 
 | Change | Where | Reason |
 | --- | --- | --- |
-| Prometheus `replicas` set to 1 | Patch on `Prometheus/k8s` | Single node |
-| Alertmanager `replicas` set to 1 | Patch on `Alertmanager/main`; `#prev 3` in `alertmanager-alertmanager.yaml` | Single node |
-| Alertmanager mounts the `devops-agent-webhook` secret | `alertmanager-alertmanager.yaml` (`secrets:`, `#prev empty`) | Webhook bearer token |
-| Receiver `DevOpsAgent` added; route `severity = critical` now sends to it (previously `Critical`) | `alertmanager-secret.yaml` (`ADDED`, `CHANGED` comments) | Agent integration |
-| Alertmanager ingress allowed from Loki pods on port 9093 | Patch on `NetworkPolicy/alertmanager-main` | Loki ruler sends alerts to Alertmanager |
-| Prometheus NetworkPolicy ingress rule at index 1 removed (the `prometheus-adapter` rule) | Patch on `NetworkPolicy/prometheus-k8s` | `prometheus-adapter` is not deployed in this setup |
-| `mountPropagation` removed from node-exporter volume mounts 0 and 1 | Patch on `DaemonSet/node-exporter` | Unsupported on Docker Desktop |
-| Grafana data sources replaced with `prometheus` and `Loki` | Patch on `Secret/grafana-datasources` | Log queries through Grafana |
-| Grafana resources raised: requests 250m CPU and 512Mi, limits 500m CPU and 1Gi | Patch on `Deployment/grafana` | Stability |
-| Grafana `emptyDir` replaced by PVC `grafana-pvc` (2 GiB, `hostpath`) | Patch on `Deployment/grafana`; `manifests/grafana-pvc.yaml` added | Persistent Grafana data |
-| First rule removed from groups 7 and 8 of `kubernetes-monitoring-rules` | Patch on `PrometheusRule/kubernetes-monitoring-rules` | Control-plane "Down" alerts for targets that Docker Desktop does not expose |
-| `CPUThrottlingHigh` expression replaced (rule 7 of group 1) | Patch on `PrometheusRule/kubernetes-monitoring-rules` | cAdvisor metrics lack Kubernetes labels here; the rewrite joins them with `kube_pod_container_info` by container ID and keeps the 25% threshold |
+| Prometheus `replicas` set to 1 | Patch on `Prometheus/k8s`; the source manifest retains `replicas: 2` with a comment indicating the local change | Reduce resource consumption for the single-node Docker Desktop cluster. |
+| Alertmanager `replicas` set to 1 | Direct edit in `alertmanager-alertmanager.yaml` (`#prev 3`); also enforced by the `Alertmanager/main` Kustomize patch | Reduce resource consumption for the single-node cluster. |
+| Alertmanager mounts the `devops-agent-webhook` Secret | Direct edit in `alertmanager-alertmanager.yaml` (`secrets:`, `#prev empty`) | Provide the bearer token used to authenticate webhook requests to the application. |
+| Receiver `DevOpsAgent` added; route `severity = critical` sends alerts to it (previously `Critical`) | Direct edit in `alertmanager-secret.yaml` (`ADDED`, `CHANGED` comments) | Forward critical alerts to the DevOps Assistant application. |
+| Alertmanager ingress allowed from Loki pods on port 9093 | Patch on `NetworkPolicy/alertmanager-main` | Allow the Loki ruler to send alerts to Alertmanager. |
+| Prometheus NetworkPolicy ingress rule for `prometheus-adapter` removed | Patch on `NetworkPolicy/prometheus-k8s` | Prometheus Adapter is not deployed, so this ingress permission is unnecessary. |
+| `mountPropagation` removed from node-exporter volume mounts 0 and 1 | Patch on `DaemonSet/node-exporter` | Avoid the unsupported mount-propagation settings in Docker Desktop while preserving the existing `/sys` and `/` host mounts. |
+| Grafana data sources replaced with `prometheus` and `Loki` | Patch on `Secret/grafana-datasources` | Provision both metrics and log data sources in Grafana. |
+| Grafana resources increased: requests 250m CPU and 512Mi, limits 500m CPU and 1Gi | Patch on `Deployment/grafana` | Provide more resources for Grafana stability. |
+| Grafana `emptyDir` replaced by PVC `grafana-pvc` (2 GiB, `hostpath`) | Patch on `Deployment/grafana`; `manifests/grafana-pvc.yaml` added | Persist Grafana data instead of losing it when the Pod is recreated. |
+| `KubeSchedulerDown` and `KubeControllerManagerDown` rules removed | First rule removed from groups 7 and 8 of `PrometheusRule/kubernetes-monitoring-rules` | Avoid alerts for control-plane targets that Docker Desktop does not expose in this environment. |
+| `CPUThrottlingHigh` expression replaced | Rule 7 of group 1 in `PrometheusRule/kubernetes-monitoring-rules` | cAdvisor metrics lack Kubernetes labels in this environment. The replacement joins them with `kube_pod_container_info` using container IDs to recover the namespace, pod and container labels while retaining the 25% throttling threshold. |
 
+**Index-based patches.** Some local changes target specific entries inside upstream YAML arrays, such as NetworkPolicy ingress rules, volume mounts and Prometheus rule groups. The patches use array positions to make focused modifications without replacing entire upstream resources. This keeps the local changes small, but makes them dependent on the upstream array ordering.
+
+After regenerating or upgrading kube-prometheus manifests, verify that the targeted entries still correspond to the intended resources before applying the patches. In particular, check the node-exporter mounts, Grafana storage volume, NetworkPolicy ingress rule and Prometheus rule groups. An upstream change in array ordering could cause a patch to affect a different entry or fail to apply.
 **Index-based patches.** The `ingress/1`, `volumeMounts/0` and `/1`, `groups/8/rules/0`, `groups/7/rules/0` and `groups/1/rules/7` patches address array positions. After a kube-prometheus upgrade, a position can refer to a different element and the patch can silently change the wrong rule or rule group. Re-check every index-based patch after regenerating the manifests.
 
 ### Alertmanager routing
@@ -259,14 +258,9 @@ The Loki ruler sends alerts to `http://alertmanager-main.monitoring.svc.cluster.
 | Alloy | `alloy-1.16.0` | `grafana-alloy/alloy-values.yaml` | `grafana-alloy/alloy.yaml` |
 | Ollama | `ollama-1.96.0` | `ollama/ollama-values.yaml` | `ollama/ollama.yaml` |
 
-> **To confirm:** the Helm repository aliases and exact render commands are not stored in the repository. Record them here. The general form is:
->
-> ```bash
-> helm template <release> <repo>/<chart> --version <chart-version> \
->   --namespace monitoring -f <values-file> > <rendered-file>
-> ```
->
-> The release names appear to be `loki`, `alloy` and `ollama`, because the rendered resources use those names.
+**Local adjustments.** The Helm-rendered manifests were reviewed and adjusted for this project's requirements. Unnecessary chart components were excluded rather than deployed. For example, optional components such as Mimir are not needed in the current setup.
+
+The committed manifests and values files represent the intended deployment. Re-rendering the charts may produce additional resources or differences from the committed files. Review the generated output before replacing the existing manifests.
 
 ## 9. Data retention
 
@@ -285,8 +279,8 @@ The Loki ruler sends alerts to `http://alertmanager-main.monitoring.svc.cluster.
 - **Configuration changes.** Updating a ConfigMap or Secret does not update environment variables in an already running container. Restart the Deployment after changing application environment values.
 - **Application NetworkPolicy.** Ingress to the application is allowed from Alertmanager pods in the `monitoring` namespace on TCP port 8888. Egress permits DNS, PostgreSQL on port 5432, Grafana MCP on port 8000, Kubernetes MCP on port 8080, and external HTTPS on port 443.
 - **Health probes.** The application `/health` endpoint is used by the startup, readiness and liveness probes. It confirms that the application responds; it does not check the availability of PostgreSQL or MCP dependencies.
-- **MCP allowed hosts.** The Grafana MCP server starts with `--allowed-hosts` listing `localhost:30081`, `127.0.0.1:30081`, `grafana-mcp.monitoring.svc:8000` and the fully qualified service name. Changing the NodePort or the service name requires updating that list.
-- **MCP server access control.** The Grafana MCP server requires a shared bearer token (`MCP_GRAFANA_SERVER_TOKEN`) over plain HTTP. The Kubernetes MCP server has no authentication configured. Both are exposed as NodePorts for local development only.
+- **MCP allowed hosts.** The Grafana MCP server starts with `--allowed-hosts` listing `localhost:30081`, `127.0.0.1:30081`, `grafana-mcp.monitoring.svc:8000` and the fully qualified service name. The localhost entries are used for access through port-forwarding. Changing the port-forward address or the service name requires updating the corresponding allowed-host entry.
+- **MCP server access control.** The Grafana MCP server requires a shared bearer token (`MCP_GRAFANA_SERVER_TOKEN`) over plain HTTP. The Kubernetes MCP server has no authentication configured. Both Services are ClusterIP and are not exposed through NodePorts.
 - **Read-only access.** The Grafana MCP server starts with `--disable-write` and enables only the `search`, `datasource`, `prometheus` and `loki` tools. The Kubernetes MCP server runs with `read_only = true`, the `core` toolset, and denies `Secret` and `ConfigMap` resources. Its ClusterRole `k8s-mcp-server-readonly` grants no Secret or ConfigMap access either.
 - **Alloy permissions.** Alloy has read-only (`get`, `list`, `watch`) access to the resources it discovers and no access to Secrets or ConfigMaps.
 - **Development credentials.** `k8s/database/postgres.yaml` contains development credentials.
@@ -298,7 +292,7 @@ Treat the following as changes to make, not as a complete production guide:
 - Run Prometheus, Alertmanager, Loki and PostgreSQL with replication and backups.
 - Replace `hostpath` storage with a real storage class, and Loki filesystem storage with object storage.
 - Set explicit retention for Loki and Prometheus.
-- Put authentication and TLS in front of both MCP servers (an OIDC-based token is one option), and replace the NodePorts with ClusterIP services.
+- Put authentication and TLS in front of both MCP servers (an OIDC-based token is one option).
 - Remove the Docker Desktop patches (node-exporter `mountPropagation`, control-plane alert removal, `CPUThrottlingHigh` rewrite) and re-evaluate the other patches.
 - Replace the development database credentials and manage secrets outside the repository.
 - Replace the current single-replica application deployment with a multi-replica-safe design before scaling the agent.

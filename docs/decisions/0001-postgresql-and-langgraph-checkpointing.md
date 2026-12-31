@@ -1,8 +1,5 @@
 # ADR-0001: PostgreSQL for application state and LangGraph checkpoints
 
-- **Status:** Accepted (current architecture)
-- **Date:** 2026-12-25
-
 ## Context
 
 DevOps Assistant needs durable records for alert identity, incident lifecycle, investigation input and output, recovery metadata, and notification delivery. The LangGraph coordinator also needs persisted graph state so an interrupted investigation can be resumed or finalized after a process restart.

@@ -83,6 +83,7 @@ async def test_send_alert_report_sends_html_message(telegram_delivery):
     assert call.kwargs["chat_id"] == 12345
     assert call.kwargs["parse_mode"] == telegram_module.ParseMode.HTML
     assert "<b>Investigation</b>" in call.kwargs["text"]
+    assert call.kwargs["link_preview_options"].is_disabled is True
 
 
 @pytest.mark.asyncio
@@ -105,6 +106,8 @@ async def test_send_alert_report_falls_back_to_plain_text_on_html_parse_error(
     assert first_call.kwargs["parse_mode"] == telegram_module.ParseMode.HTML
     assert "parse_mode" not in second_call.kwargs
     assert "<b>" not in second_call.kwargs["text"]
+    assert first_call.kwargs["link_preview_options"].is_disabled is True
+    assert second_call.kwargs["link_preview_options"].is_disabled is True
 
 
 @pytest.mark.asyncio

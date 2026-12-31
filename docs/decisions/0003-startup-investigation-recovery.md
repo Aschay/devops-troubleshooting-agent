@@ -1,8 +1,5 @@
 # ADR-0003: Startup recovery of unfinished investigations
 
-- **Status:** Accepted (current architecture)
-- **Date:** 2026-12-25
-
 ## Context
 
 Investigation execution occurs in the application process. A process interruption can occur after an investigation is persisted as running and after LangGraph has written one or more checkpoints. A restart must distinguish work that never checkpointed, work with pending graph nodes and work whose graph execution completed but whose business result was not finalized.

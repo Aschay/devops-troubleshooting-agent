@@ -62,6 +62,3 @@ alembic/__pycache__/
 
 #secrets
 /k8s/devops-agent/secret.yaml
-
-#docs
-limitations.md

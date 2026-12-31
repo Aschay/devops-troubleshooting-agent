@@ -6,7 +6,6 @@ Application settings are defined in `src/devops_agent/core/config.py` using Pyda
 
 Use `.env.example` as a starting point, but treat `Settings` in `config.py` as the authoritative list of declared settings and defaults. A variable appearing in `.env.example` is not necessarily read by the application.
 
-Do not commit populated secret values.
 
 ## 2. Application settings
 
@@ -15,8 +14,6 @@ Do not commit populated secret values.
 | `DEBUG` | `true` | Declared application setting. It is not currently used to control runtime behavior. |
 | `ENVIRONMENT` | `development` | Declared application environment label. It is not currently used to select runtime behavior. |
 | `RELOAD` | `true` | Passed to the Uvicorn entry point when using `devops-agent`/`main()`. When invoking Uvicorn directly, the command-line `--reload` flag controls reload behavior. |
-
-`LOG_LEVEL` appears in `.env.example` but is not a field in the current `Settings` class. Because extra settings are ignored, setting `LOG_LEVEL` does not configure application logging through this settings model.
 
 ## 3. LLM providers and roles
 
@@ -64,18 +61,26 @@ Only configure credentials for providers selected by the roles you use. The prov
 
 | Environment variable | Default | Required / use |
 |---|---|---|
-| `GRAFANA_MCP_URL` | `http://localhost:30081/mcp` | Grafana MCP endpoint used by Prometheus and Loki tool clients. |
+| `GRAFANA_MCP_URL` | `http://localhost:30081/mcp` | Grafana MCP endpoint. The localhost address is used for host-based development with port-forwarding. |
 | `GRAFANA_MCP_SERVER_TOKEN` | None | Required authentication token for Grafana MCP. |
 | `PROMETHEUS_DATASOURCE_UID` | None | Required configured Prometheus datasource UID. |
 | `LOKI_DATASOURCE_UID` | None | Required configured Loki datasource UID. |
 
 The datasource UIDs must match the data sources configured in Grafana.
 
+The Kubernetes deployment overrides `GRAFANA_MCP_URL` with:
+
+`http://grafana-mcp.monitoring.svc.cluster.local:8000/mcp`
+
 ### Kubernetes MCP
 
 | Environment variable | Default | Required / use |
 |---|---|---|
-| `KUBERNETES_MCP_URL` | `http://localhost:30082/mcp` | Kubernetes MCP endpoint. |
+| `KUBERNETES_MCP_URL` | `http://localhost:30082/mcp` | Kubernetes MCP endpoint. The localhost address is used for host-based development with port-forwarding. |
+
+The Kubernetes deployment overrides `KUBERNETES_MCP_URL` with:
+
+`http://k8s-mcp-server.monitoring.svc.cluster.local:8080/mcp`
 
 The Kubernetes MCP server must itself have the required connection and read permissions for the target cluster.
 
@@ -103,11 +108,13 @@ See [Security model](security-model.md) for the exact scanning paths and limitat
 
 | Environment variable | Default | Required / use |
 |---|---|---|
-| `TELEGRAM_ENABLED` | `false` | Enables notification delivery. |
+| `TELEGRAM_ENABLED` | `false` | Enables Telegram bot startup and notification delivery. |
 | `TELEGRAM_BOT_TOKEN` | None | Required when Telegram is enabled. |
 | `TELEGRAM_ALLOWED_USER_ID` | None | Required recipient restriction when Telegram is enabled. |
 
-When Telegram is disabled, the dispatcher does not claim pending notifications. Pending records remain persisted for later delivery if Telegram is enabled.
+The current Kubernetes ConfigMap sets `TELEGRAM_ENABLED=true`, so Telegram notifications are enabled in the deployed application. The `.env.example` keeps Telegram disabled by default; set it to `true` when using Telegram in a local environment.
+
+When an investigation completes, a notification record is created in PostgreSQL. If Telegram is disabled, the dispatcher does not claim pending notification records, and the Telegram bot is not started. Pending notifications remain persisted and can be delivered after Telegram is enabled.
 
 ## 8. LangSmith tracing
 

@@ -1,8 +1,5 @@
 # ADR-0005: In-cluster DevOps Assistant application deployment
 
-- **Status:** Accepted (current deployment architecture)
-- **Date:** 2026-12-31
-
 ## Context
 
 The original local Kubernetes profile ran the DevOps Assistant application on the host machine.
@@ -11,7 +8,7 @@ Alertmanager reached the application through the Docker Desktop host address. Th
 
 This arrangement required host-specific networking and did not represent the application as a Kubernetes workload.
 
-The repository now contains a dedicated application Deployment, Service, ConfigMap, Secret template and NetworkPolicy in `k8s/devops-agent/`.
+The repository contains a dedicated application Deployment, Service, ConfigMap, Secret template and NetworkPolicy in `k8s/devops-agent/`.
 
 The observability stack, PostgreSQL and MCP servers remain in the `monitoring` namespace.
 
@@ -121,22 +118,6 @@ External HTTPS egress is broad and is not an endpoint-specific allowlist.
 - The NetworkPolicy allows broad external HTTPS egress.
 - Docker Desktop-specific storage and observability-stack constraints remain.
 - The current architecture does not provide distributed investigation leases, ownership heartbeats or fencing for multiple application replicas.
-
-## Alternatives considered
-
-### Continue running the application on the host
-
-This was the original local development model. It was retained as a historical decision in ADR-0004, but the current application is deployed inside Kubernetes.
-
-### Expose the application using a NodePort
-
-This would provide host access but is unnecessary for the in-cluster Alertmanager integration. The application uses an internal ClusterIP Service.
-
-### Deploy multiple application replicas
-
-This was not selected because investigation ownership and startup recovery are not coordinated across replicas.
-
-Horizontal scaling requires a separate design and validation effort.
 
 ## Implementation references
 

@@ -1,8 +1,5 @@
 # ADR-0002: Transactional notification outbox
 
-- **Status:** Accepted (current architecture)
-- **Date:** 2026-12-25
-
 ## Context
 
 An investigation can complete successfully while Telegram is unavailable or the application process is interrupted. Sending a Telegram message directly inside the investigation-completion transaction would couple database consistency to an external network call and could hold a database transaction open during delivery.
