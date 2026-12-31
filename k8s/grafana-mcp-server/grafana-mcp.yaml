@@ -143,12 +143,11 @@ metadata:
   labels:
     app: grafana-mcp
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: grafana-mcp
   ports:
     - name: http
       port: 8000
       targetPort: http
-      nodePort: 30081 #to change back to clusertip
       protocol: TCP

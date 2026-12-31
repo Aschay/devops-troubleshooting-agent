@@ -186,3 +186,15 @@ Startup recovery runs before serving. Inspect recovery logs and dependencies bef
 - Telegram delivery cannot be guaranteed exactly once.
 
 Treat these as deployment constraints. Do not add replicas as a scaling shortcut without first designing and testing distributed investigation ownership.
+
+## 10. Kubernetes deployment operations
+
+The application runs in the `devops-agent` namespace.
+
+### Check deployment and Pod status
+
+```bash
+kubectl get deployment devops-agent -n devops-agent
+kubectl get pods -n devops-agent -o wide
+kubectl rollout status deployment/devops-agent -n devops-agent
+```

@@ -4,40 +4,43 @@ This document describes the Kubernetes environment defined in [`k8s/`](../k8s/):
 
 The manifests target a **single-node Docker Desktop Kubernetes cluster**. They are not a production topology. The reasoning is recorded in [ADR-0004](decisions/0004-local-docker-desktop-cluster-profile.md), and the resulting limits are listed in [Limitations](limitations.md).
 
-The agent application runs on the host machine, outside the cluster. Application configuration is documented in [Configuration](configuration.md).
+The DevOps Agent application runs inside the cluster in the `devops-agent` namespace. The observability stack, PostgreSQL and MCP servers run in the `monitoring` namespace. Application configuration is documented in [Configuration](configuration.md).
 
 ## 1. Topology
 
 ```mermaid
 flowchart LR
-    subgraph HOST["Host machine"]
-        APP["DevOps Agent<br/>FastAPI :8888"]
-    end
+    subgraph K8S["Docker Desktop Kubernetes"]
+        subgraph MONITORING["Namespace: monitoring"]
+            PODS["Workload pods"] --> ALLOY["Alloy"]
+            ALLOY -->|"logs and events"| LOKI["Loki"]
+            GRAF["Grafana"] -->|"queries"| PROM["Prometheus"]
+            GRAF -->|"queries"| LOKI
+            PROM -->|"alerts"| AM["Alertmanager"]
+            LOKI -->|"ruler alerts"| AM
+            GMCP["Grafana MCP<br/>NodePort 30081"] --> GRAF
+            KMCP["Kubernetes MCP<br/>NodePort 30082"] --> API["Kubernetes API"]
+            PG[("PostgreSQL")]
+        end
 
-    subgraph K8S["Docker Desktop Kubernetes - namespace monitoring"]
-        PODS["Workload pods"] --> ALLOY["Alloy"]
-        ALLOY -->|"logs and events"| LOKI["Loki"]
-        GRAF["Grafana"] -->|"queries"| PROM["Prometheus"]
-        GRAF -->|"queries"| LOKI
-        PROM -->|"alerts"| AM["Alertmanager"]
-        LOKI -->|"ruler alerts"| AM
-        GMCP["Grafana MCP<br/>NodePort 30081"] --> GRAF
-        KMCP["Kubernetes MCP<br/>NodePort 30082"] --> API["Kubernetes API"]
-        PG[("PostgreSQL")]
+        subgraph DEVOPS["Namespace: devops-agent"]
+            APP["DevOps Agent<br/>FastAPI :8888"]
+        end
     end
 
     AM -->|"webhook, severity=critical"| APP
     APP -->|"MCP"| GMCP
     APP -->|"MCP"| KMCP
-    APP -->|"SQL via port-forward"| PG
+    APP -->|"SQL"| PG
 ```
 
 Data paths:
 
 - **Logs:** Alloy reads container logs through the Kubernetes API and forwards them, with Kubernetes Events, to Loki.
 - **Metrics:** Prometheus scrapes the cluster through the kube-prometheus ServiceMonitors.
-- **Alerts:** Prometheus and the Loki ruler send alerts to Alertmanager. Alertmanager forwards `severity = critical` alerts to the application webhook at `http://host.docker.internal:8888/api/v1/alerts`.
+- **Alerts:** Prometheus and the Loki ruler send alerts to Alertmanager. Alertmanager forwards `severity = critical` alerts to the application Service at `http://devops-agent.devops-agent.svc.cluster.local:8888/api/v1/alerts`.
 - **Investigation:** The application reaches Prometheus and Loki only through the Grafana MCP server, and reaches the Kubernetes API only through the Kubernetes MCP server.
+- **Database:** The application connects to PostgreSQL through its Kubernetes Service in the `monitoring` namespace.
 
 ## 2. Components
 
@@ -57,6 +60,7 @@ Versions are taken from the `app.kubernetes.io/version` labels, Helm chart label
 | Kubernetes MCP server | `quay.io/containers/kubernetes_mcp_server:v0.2.0` | Plain manifest | NodePort 30082 to container port 8080 |
 | PostgreSQL | `postgres:17.11-bookworm` | Plain manifest (StatefulSet, 1 GiB PVC) | ClusterIP |
 | Ollama | `ollama/ollama:0.40.16` (chart `ollama-1.96.0`) | Helm chart | ClusterIP |
+| DevOps Agent | `devops-agent:0.1.0` | Plain manifest | ClusterIP, port 8888 |
 
 > **To record:** the kube-prometheus release (or commit) the manifests were generated from is not stored in the repository. Add it here, together with how the manifests were produced.
 
@@ -68,18 +72,19 @@ Ollama is deployed but is not used by the default model providers.
 | --- | --- |
 | Grafana MCP server | `http://localhost:30081/mcp` (NodePort). Health endpoint `/healthz` on container port 8081. |
 | Kubernetes MCP server | `http://localhost:30082/mcp` (NodePort). |
-| PostgreSQL | ClusterIP only. `.env.example` uses `localhost:5432`, so forward the port: `kubectl port-forward -n monitoring svc/postgres 5432:5432`. Confirm the service name with `kubectl get svc -n monitoring`. |
+| PostgreSQL | ClusterIP only. For host-side access, forward the port: `kubectl port-forward -n monitoring svc/postgres 5432:5432`. Confirm the service name with `kubectl get svc -n monitoring`. The in-cluster application connects through `postgres.monitoring.svc.cluster.local:5432`. |
 | Grafana, Prometheus, Alertmanager, Loki | ClusterIP only. Use `kubectl port-forward` when you need the UI or API. |
 | Ollama | ClusterIP only. The default `OLLAMA_HOST` is `http://localhost:31434`, which requires a port-forward to container port 11434. |
+| DevOps Agent | ClusterIP only. It is reached inside the cluster through `devops-agent.devops-agent.svc.cluster.local:8888`. |
 
-The reverse direction (Alertmanager to the host application) uses `host.docker.internal:8888`, which is specific to Docker Desktop.
+Alertmanager reaches the application through its Kubernetes Service. The application no longer runs on the host and does not use `host.docker.internal`.
 
 ## 3. Prerequisites
 
 - Docker Desktop with Kubernetes enabled (single node, `hostpath` storage class).
 - `kubectl`. Kustomize support is built in (`kubectl apply -k`).
 - Helm, only when regenerating the Helm-based manifests.
-- A token generator for the two shared secrets in section 4.
+- A token generator for the shared secrets in section 4.
 
 ## 4. Secrets to create manually
 
@@ -90,8 +95,9 @@ Create these before the workloads that mount them. Pods that reference a missing
 | `devops-agent-webhook` | `monitoring` | `token` | Alertmanager. Mounted at `/etc/alertmanager/secrets/devops-agent-webhook/token` and sent as the bearer token to the webhook. Must equal `ALERTMANAGER_WEBHOOK_TOKEN` in the application environment. |
 | `grafana-mcp-credentials` | `monitoring` | `MCP_GRAFANA_SERVER_TOKEN`, `GRAFANA_SERVICE_ACCOUNT_TOKEN` | Grafana MCP server. `MCP_GRAFANA_SERVER_TOKEN` authenticates clients and must equal `GRAFANA_MCP_SERVER_TOKEN` in the application environment. `GRAFANA_SERVICE_ACCOUNT_TOKEN` is the token of a Grafana service account used to query the data sources. |
 | `postgres-secret` | `monitoring` | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | PostgreSQL. Defined in `k8s/database/postgres.yaml` with development values (`dev_user`, `dev_password`, `dev_db`). Change them for anything other than local development. |
+| `devops-agent-env` | `devops-agent` | Application environment variables; see `k8s/devops-agent/secret.example.yaml` | DevOps Agent. Includes the PostgreSQL connection URL, webhook token, Grafana MCP token, Telegram credentials and model-provider API keys. The optional LangSmith API key is also documented in the example. |
 
-Example commands (substitute your own values):
+Example commands for the two manually created monitoring secrets (substitute your own values):
 
 ```bash
 kubectl create secret generic devops-agent-webhook \
@@ -103,6 +109,20 @@ kubectl create secret generic grafana-mcp-credentials \
   --from-literal=MCP_GRAFANA_SERVER_TOKEN='<mcp-server-token>' \
   --from-literal=GRAFANA_SERVICE_ACCOUNT_TOKEN='<grafana-service-account-token>'
 ```
+
+Create the application Secret in the `devops-agent` namespace. First ensure that the namespace exists, then replace the placeholder values in `k8s/devops-agent/secret.example.yaml` and apply the completed file:
+
+```bash
+kubectl create namespace devops-agent \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# Replace all placeholder values before applying the example.
+kubectl apply -f k8s/devops-agent/secret.example.yaml
+```
+
+The application's `POSTGRES_DATABASE_URL` must use the in-cluster PostgreSQL Service address `postgres.monitoring.svc.cluster.local:5432`, not `localhost`.
+
+The webhook token in the application Secret must match the `token` in `devops-agent-webhook`. The application's `GRAFANA_MCP_SERVER_TOKEN` must match `MCP_GRAFANA_SERVER_TOKEN` in `grafana-mcp-credentials`.
 
 The Grafana service-account token can only be created after Grafana is running (section 5, step 4). Create the service account in the Grafana UI and give it access to read the Prometheus and Loki data sources.
 
@@ -117,7 +137,7 @@ The Grafana service-account token can only be created after Grafana is running (
    kubectl wait --for condition=Established --all CustomResourceDefinition --namespace=monitoring
    ```
 
-2. **Alertmanager webhook secret** (`devops-agent-webhook`, section 4). The Alertmanager resource mounts it.
+2. **Alertmanager webhook Secret** (`devops-agent-webhook`, section 4). The Alertmanager resource mounts it.
 
 3. **kube-prometheus stack with the local patches.**
 
@@ -126,7 +146,7 @@ The Grafana service-account token can only be created after Grafana is running (
    kubectl get pods -n monitoring
    ```
 
-4. **Grafana service account and `grafana-mcp-credentials`.** Port-forward Grafana (`kubectl port-forward -n monitoring svc/grafana 3000:3000`), create the service account and token in the UI, then create the secret from section 4.
+4. **Grafana service account and `grafana-mcp-credentials`.** Port-forward Grafana (`kubectl port-forward -n monitoring svc/grafana 3000:3000`), create the service account and token in the UI, then create the Secret from section 4.
 
 5. **Loki and its alert rules.**
 
@@ -156,9 +176,16 @@ The Grafana service-account token can only be created after Grafana is running (
 
 9. **Optional: Ollama** (`k8s/ollama/ollama.yaml`). Not needed for the default providers.
 
-10. **Run the application on the host** and apply database migrations as described in the [README](../README.md).
+10. **DevOps Agent application.**
 
-`k8s/devops-agent/` is not part of the sequence. No workload in the repository uses its ServiceAccount or ClusterRole.
+    Ensure the `devops-agent` namespace and `devops-agent-env` Secret exist as described in section 4. Then apply the application manifests:
+
+    ```bash
+    kubectl apply -k k8s/devops-agent
+    kubectl rollout status deployment/devops-agent -n devops-agent
+    ```
+
+    The Deployment's init container runs `alembic upgrade head` before the application container starts.
 
 ## 6. Verification
 
@@ -166,11 +193,14 @@ Run these after deployment. Port-forwards are started in a separate terminal.
 
 | Check | Command | Expected result |
 | --- | --- | --- |
-| All pods healthy | `kubectl get pods -n monitoring` | Every pod `Running` and ready |
+| Monitoring pods healthy | `kubectl get pods -n monitoring` | Every pod `Running` and ready |
+| DevOps Agent pod healthy | `kubectl get pods -n devops-agent` | Agent pod `Running` and ready |
+| DevOps Agent Service | `kubectl get svc -n devops-agent` | Service `devops-agent` exposes port 8888 |
+| DevOps Agent health | `kubectl port-forward -n devops-agent svc/devops-agent 8888:8888`, then `curl -i localhost:8888/health` | Successful HTTP response |
 | Prometheus ready | `kubectl port-forward -n monitoring svc/prometheus-k8s 9090:9090`, then `curl -s localhost:9090/-/ready` | Ready response |
 | Prometheus targets | `curl -s localhost:9090/api/v1/targets` | Active targets with `health: up` |
 | Alertmanager ready | `kubectl port-forward -n monitoring svc/alertmanager-main 9093:9093`, then `curl -s localhost:9093/-/ready` | Ready response |
-| Alertmanager routing | Alertmanager UI, Status page | Receiver `DevOpsAgent` with the webhook URL, and a route for `severity = critical` |
+| Alertmanager routing | Alertmanager UI, Status page | Receiver `DevOpsAgent` with the in-cluster webhook URL, and a route for `severity = critical` |
 | Loki ready | `kubectl port-forward -n monitoring svc/loki 3100:3100`, then `curl -s localhost:3100/ready` | `ready` |
 | Logs arriving | `curl -sG localhost:3100/loki/api/v1/query_range --data-urlencode 'query={namespace="monitoring"}' --data-urlencode 'limit=5'` | Recent log entries |
 | Alloy healthy | `kubectl port-forward -n monitoring deploy/alloy 12345:12345`, then `curl -s localhost:12345/-/healthy` | Healthy response |
@@ -248,6 +278,13 @@ The Loki ruler sends alerts to `http://alertmanager-main.monitoring.svc.cluster.
 
 ## 10. Operational notes
 
+- **Application deployment.** The application Deployment is in the `devops-agent` namespace and uses the `devops-agent` ClusterIP Service on port 8888. It currently has one replica and uses the `Recreate` strategy.
+- **Database migrations.** The application Deployment has an init container that runs `alembic upgrade head` before the application container starts. The migration and application containers use the same `devops-agent:0.1.0` image.
+- **Application image.** Both application containers use `imagePullPolicy: IfNotPresent`. The image referenced by the manifest must therefore be available to the Docker Desktop Kubernetes node.
+- **Application configuration.** The Deployment imports `devops-agent-config` first and `devops-agent-env` second. When the same environment variable appears in both, the value from the Secret takes precedence.
+- **Configuration changes.** Updating a ConfigMap or Secret does not update environment variables in an already running container. Restart the Deployment after changing application environment values.
+- **Application NetworkPolicy.** Ingress to the application is allowed from Alertmanager pods in the `monitoring` namespace on TCP port 8888. Egress permits DNS, PostgreSQL on port 5432, Grafana MCP on port 8000, Kubernetes MCP on port 8080, and external HTTPS on port 443.
+- **Health probes.** The application `/health` endpoint is used by the startup, readiness and liveness probes. It confirms that the application responds; it does not check the availability of PostgreSQL or MCP dependencies.
 - **MCP allowed hosts.** The Grafana MCP server starts with `--allowed-hosts` listing `localhost:30081`, `127.0.0.1:30081`, `grafana-mcp.monitoring.svc:8000` and the fully qualified service name. Changing the NodePort or the service name requires updating that list.
 - **MCP server access control.** The Grafana MCP server requires a shared bearer token (`MCP_GRAFANA_SERVER_TOKEN`) over plain HTTP. The Kubernetes MCP server has no authentication configured. Both are exposed as NodePorts for local development only.
 - **Read-only access.** The Grafana MCP server starts with `--disable-write` and enables only the `search`, `datasource`, `prometheus` and `loki` tools. The Kubernetes MCP server runs with `read_only = true`, the `core` toolset, and denies `Secret` and `ConfigMap` resources. Its ClusterRole `k8s-mcp-server-readonly` grants no Secret or ConfigMap access either.
@@ -264,18 +301,19 @@ Treat the following as changes to make, not as a complete production guide:
 - Put authentication and TLS in front of both MCP servers (an OIDC-based token is one option), and replace the NodePorts with ClusterIP services.
 - Remove the Docker Desktop patches (node-exporter `mountPropagation`, control-plane alert removal, `CPUThrottlingHigh` rewrite) and re-evaluate the other patches.
 - Replace the development database credentials and manage secrets outside the repository.
-- Deploy the application in the cluster, with a Service reachable by Alertmanager instead of `host.docker.internal`.
+- Replace the current single-replica application deployment with a multi-replica-safe design before scaling the agent.
 
 ## 12. Troubleshooting
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
 | Alertmanager pod stays in `ContainerCreating` | Secret `devops-agent-webhook` does not exist | Create it (section 4) |
-| Alerts reach Alertmanager but not the application | Wrong host, port or token | Check the receiver URL and that the secret value equals `ALERTMANAGER_WEBHOOK_TOKEN`. The webhook returns `401` for a wrong or missing token. |
+| Alerts reach Alertmanager but not the application | Wrong Service URL, port or token | Check that the receiver URL is `http://devops-agent.devops-agent.svc.cluster.local:8888/api/v1/alerts` and that the Secret value equals `ALERTMANAGER_WEBHOOK_TOKEN`. The webhook returns `401` for a wrong or missing token. |
 | No logs in Loki or Grafana | Alloy cannot reach Loki or lacks permissions | Check the Alloy logs and the push URL `http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push` |
 | Logs for an older incident are missing | Loki retention is 24 hours | Expected behavior (section 9) |
 | Grafana MCP server rejects requests after a port or name change | `--allowed-hosts` does not include the new address | Update the argument in `grafana-mcp.yaml` |
-| Application cannot connect to the database | PostgreSQL is not reachable from the host | Start the port-forward (section 2) |
+| Application cannot connect to the database | PostgreSQL is unavailable, the Service address is wrong, or the application NetworkPolicy blocks the connection | Check PostgreSQL pod and Service status in `monitoring`, confirm the application uses `postgres.monitoring.svc.cluster.local:5432`, and inspect the application NetworkPolicy. |
+| Application migration init container fails | Database is unavailable, the connection URL is wrong, or a migration fails | Inspect the pod events and the init container logs. |
 | Application reports no expected MCP tools | The server is reachable but exposes none of the allowed tools | Check the MCP server version and the tool allowlists |
 
 ## Related documents
@@ -285,5 +323,3 @@ Treat the following as changes to make, not as a complete production guide:
 - [Operations Runbook](operations-runbook.md)
 - [Security Model](security-model.md)
 - [Limitations](limitations.md)
-
-*Verified against commit `3ca209f` on 2026-12-26.*

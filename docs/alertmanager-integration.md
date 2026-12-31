@@ -175,32 +175,81 @@ Alertmanager may send multiple alerts in one webhook. The handler processes aler
 
 The coordinator may investigate related alerts in the same execution. Independent problems should remain separately identified in its report.
 
-## 7. Alertmanager receiver example
+## 7. Alertmanager receiver configuration
 
-The following is an illustrative fragment. Merge it into the existing Alertmanager routing tree rather than replacing unrelated routes. The receiver name and grouping settings reflect the current integration setup; adjust the target URL for the network location of the DevOps Assistant service.
+The checked-in Kubernetes configuration uses an in-cluster Service URL and a mounted Secret file.
+
+### In-cluster deployment
+
+The application Service is:
+
+```text
+devops-agent.devops-agent.svc.cluster.local:8888
+```
+
+The Alertmanager webhook path is:
+
+```text
+/api/v1/alerts
+```
+
+The receiver configuration uses:
 
 ```yaml
 route:
-  receiver: DevOpsAgent
+  receiver: Default
   group_by:
     - namespace
   group_wait: 30s
   group_interval: 4m
+  repeat_interval: 12h
+  routes:
+    - matchers:
+        - severity = critical
+      receiver: DevOpsAgent
 
 receivers:
+  - name: Default
+
   - name: DevOpsAgent
     webhook_configs:
-      - url: http://devops-assistant:8888/api/v1/alerts
+      - url: http://devops-agent.devops-agent.svc.cluster.local:8888/api/v1/alerts
         send_resolved: true
         http_config:
           authorization:
             type: Bearer
-            credentials_file: /etc/alertmanager/secrets/devops-assistant-token
+            credentials_file: /etc/alertmanager/secrets/devops-agent-webhook/token
 ```
 
-The credentials file must contain the same token configured as `ALERTMANAGER_WEBHOOK_TOKEN` in DevOps Assistant. Mount it into the Alertmanager container using the deployment's existing secret-management mechanism. Do not commit the token to the repository or place it in a public configuration file.
+The referenced file is provided by the `devops-agent-webhook` Secret in the `monitoring` namespace. Its `token` key must match the application's `ALERTMANAGER_WEBHOOK_TOKEN`.
 
-Alertmanager's `webhook_configs` supports `send_resolved` and an `http_config` authorization block. Check the configuration reference for the Alertmanager version deployed in your environment: [Prometheus Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/).
+The checked-in Alertmanager configuration forwards critical alerts to the application. It does not forward every warning or info alert.
+
+The actual receiver and routing configuration is in:
+
+```text
+k8s/kube-prometheus/manifests/alertmanager-secret.yaml
+```
+
+The Secret mount is configured in:
+
+```text
+k8s/kube-prometheus/manifests/alertmanager-alertmanager.yaml
+```
+
+### Local development
+
+When running FastAPI directly on the host, the webhook URL can use:
+
+```text
+http://localhost:8888/api/v1/alerts
+```
+
+Do not use the localhost URL for the in-cluster Alertmanager receiver. Inside Kubernetes, `localhost` refers to the Alertmanager container itself.
+
+### Network requirements
+
+The in-cluster Alertmanager Pod must be able to reach the application Service on TCP port 8888. The application NetworkPolicy permits ingress from the configured Alertmanager Pods in the `monitoring` namespace.
 
 ## 8. Manual request verification
 
