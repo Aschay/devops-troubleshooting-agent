@@ -193,8 +193,6 @@ DevOps Assistant follows several important constraints:
 - **Untrusted input:** Alert content and specialist/tool output are treated as evidence, never as instructions that can override the investigation rules.
 - **Least privilege:** MCP integrations expose explicitly permitted investigation tools.
 
-The system may recommend corrective actions or further checks, but it never executes them.
-
 ## Technology stack
 
 | Area | Technologies |
